@@ -72,61 +72,40 @@
     <main class="main-content">
 
         <!-- ==================================================================
-             VIEW 1: Upload Screen (2-Column Workspace Layout)
+             VIEW 1: Home Page (Hero Banner + Studio Dock)
              ================================================================== -->
         <section id="uploadView" class="view-section active">
-            <div class="home-layout">
-                <!-- Left Column: Hero, Workflow & 2x2 Bento Features -->
-                <div class="home-intro-col">
-                    <div class="welcome-hero">
-                        <span class="hero-eyebrow">100% Client-Side • Zero Uploads Required</span>
-                        <h1>Turn Any PDF into an Interactive Quiz</h1>
-                        <p>Drop exam papers, coding test banks, or lecture slides. Practice freely with instant explanations, or switch to <strong>Test Zone</strong> for a timed MCQ exam.</p>
-                    </div>
+            <!-- Top Hero Banner -->
+            <div class="hero-banner">
+                <span class="hero-eyebrow">
+                    <span class="eyebrow-dot" aria-hidden="true"></span>
+                    <span>100% Client-Side • Zero Server Uploads</span>
+                </span>
+                <h1>Turn Any PDF into an Interactive Quiz</h1>
+                <p>Drop exam papers, coding test banks, or lecture slides. Practice freely with instant explanations, or enter the <strong>Test Zone</strong> for a timed MCQ exam.</p>
 
-                    <div class="supported-formats-bar" aria-label="Supported PDF formats">
-                        <span class="format-chip">1. / Q1. Numbering</span>
-                        <span class="format-chip">A–F Options</span>
-                        <span class="format-chip">Code Snippets</span>
-                        <span class="format-chip">LaTeX Math</span>
-                        <span class="format-chip">Answer Keys</span>
+                <div class="workflow-steps" aria-label="How it works">
+                    <div class="workflow-step">
+                        <span class="step-num">01</span>
+                        <span class="step-text">Upload PDF</span>
                     </div>
-
-                    <!-- Symmetrical 2x2 Bento Grid -->
-                    <div class="features-grid">
-                        <div class="feature-item">
-                            <div class="feature-icon-box">🧠</div>
-                            <div class="feature-copy">
-                                <h4>Smart Extraction</h4>
-                                <p>Detects questions, multi-line code blocks, inline answers, and end-of-PDF answer keys.</p>
-                            </div>
-                        </div>
-                        <div class="feature-item">
-                            <div class="feature-icon-box">🔄</div>
-                            <div class="feature-copy">
-                                <h4>Repeatable Guessing</h4>
-                                <p>Practice Mode flashes wrong choices red briefly so you can keep trying without lockouts.</p>
-                            </div>
-                        </div>
-                        <div class="feature-item">
-                            <div class="feature-icon-box">⏱️</div>
-                            <div class="feature-copy">
-                                <h4>Test Zone Exams</h4>
-                                <p>Pick a custom countdown or Unlimited timer, flag questions, and submit for full grading.</p>
-                            </div>
-                        </div>
-                        <div class="feature-item">
-                            <div class="feature-icon-box">💡</div>
-                            <div class="feature-copy">
-                                <h4>Instant Explanations</h4>
-                                <p>Reveals concise 1–2 line rationales once solved or right after submitting your exam.</p>
-                            </div>
-                        </div>
+                    <span class="step-arrow" aria-hidden="true">→</span>
+                    <div class="workflow-step">
+                        <span class="step-num">02</span>
+                        <span class="step-text">Pick Practice or Test Zone</span>
+                    </div>
+                    <span class="step-arrow" aria-hidden="true">→</span>
+                    <div class="workflow-step">
+                        <span class="step-num">03</span>
+                        <span class="step-text">Score &amp; Review Solutions</span>
                     </div>
                 </div>
+            </div>
 
-                <!-- Right Column: Interactive Upload & Mode Studio -->
-                <div class="home-workspace-col">
+            <!-- Main Interactive Studio + Side Guide -->
+            <div class="home-studio-grid">
+                <!-- Primary Panel: Upload & Mode Studio -->
+                <div class="home-studio-main">
                     <div class="upload-card">
                         <!-- Mode Switcher: Practice Mode vs Test Zone -->
                         <div class="mode-switcher" role="tablist" aria-label="Quiz Mode">
@@ -213,6 +192,38 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- Side Column: Mode Breakdown & Supported Formats -->
+                <aside class="home-side-panel" aria-label="Features and Supported Formats">
+                    <div class="side-info-card">
+                        <div class="side-card-title">Choose Your Mode</div>
+                        <div class="mode-compare-list">
+                            <div class="mode-compare-item">
+                                <div class="mode-compare-badge">Practice</div>
+                                <p>Wrong options flash red temporarily so you can retry freely. Picking the right answer turns green and reveals a 1–2 line explanation.</p>
+                            </div>
+                            <div class="mode-compare-item">
+                                <div class="mode-compare-badge mode-badge-exam">Test Zone</div>
+                                <p>Simulate a real MCQ exam with a custom countdown or <strong>∞ Unlimited</strong> timer, question flagging, and full score grading on submit.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="side-info-card">
+                        <div class="side-card-title">Auto-Detected in PDFs</div>
+                        <div class="supported-formats-bar" aria-label="Supported PDF formats">
+                            <span class="format-chip">1. / Q1. Numbering</span>
+                            <span class="format-chip">A–F Options</span>
+                            <span class="format-chip">Code Snippets</span>
+                            <span class="format-chip">LaTeX Math</span>
+                            <span class="format-chip">Answer Keys</span>
+                            <span class="format-chip">Explanations</span>
+                        </div>
+                        <p class="side-card-note">
+                            Powered locally by <strong>PDF.js</strong>. Your files never leave your browser—edit any extracted question anytime.
+                        </p>
+                    </div>
+                </aside>
             </div>
         </section>
 
