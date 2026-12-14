@@ -133,6 +133,77 @@
                     assert(q6OptB.classList.contains('correct'), "Q6 Option B is marked correct (green)");
                     assert(expBox.classList.contains('visible'), "Q6 Explanation is visible");
 
+                    // ==========================================================
+                    // 10. Test Zone (Exam Mode): Timed 5 min + Flag + Submit
+                    // ==========================================================
+                    doc.getElementById('headerTestZoneBtn').click();
+                    assert(uploadView.classList.contains('active'), "Test Zone header button returns to upload view");
+                    const examSetupPanel = doc.getElementById('examSetupPanel');
+                    assert(examSetupPanel && !examSetupPanel.hidden, "Exam setup panel is visible in Test Zone");
+
+                    const fiveMinBtn = doc.querySelector('.timer-preset-btn[data-minutes="5"]');
+                    assert(fiveMinBtn !== null, "5 min timer preset exists");
+                    fiveMinBtn.click();
+                    assert(fiveMinBtn.classList.contains('active'), "5 min preset is active");
+
+                    sampleBtn.click();
+                    assert(quizView.classList.contains('active') && quizView.classList.contains('exam-mode'), "Quiz view launched in exam mode");
+
+                    const timerBadge = doc.getElementById('examTimerBadge');
+                    const timerText = doc.getElementById('examTimerText');
+                    assert(timerBadge && !timerBadge.hidden, "Exam timer badge is visible");
+                    assert(timerText && timerText.textContent.trim() === "05:00", "Timer starts at 05:00 for 5 min preset");
+
+                    // Select Q1 Option B (wrong in practice, should just highlight as selected in Exam Mode)
+                    const examQ1OptB = doc.querySelector('#optionsContainer .option-btn[data-key="B"]');
+                    examQ1OptB.click();
+                    assert(examQ1OptB.classList.contains('exam-selected'), "Exam option B gets 'exam-selected' class");
+                    assert(!examQ1OptB.classList.contains('wrong-temp') && !examQ1OptB.classList.contains('correct'), "Exam option does not spoil right/wrong during exam");
+                    assert(!expBox.classList.contains('visible'), "Explanation stays hidden during exam");
+                    assert(doc.getElementById('scoreBadgeText').textContent.trim() === "1 / 7 Answered", "Answered counter shows '1 / 7 Answered'");
+
+                    // Flag Q1 and Clear selection
+                    doc.getElementById('flagQuestionBtn').click();
+                    const examPills = doc.querySelectorAll('#questionNavStrip .q-nav-pill');
+                    assert(examPills[0].classList.contains('exam-flagged'), "Q1 pill shows flagged state");
+
+                    doc.getElementById('clearAnswerBtn').click();
+                    assert(!examQ1OptB.classList.contains('exam-selected'), "Clear Choice removes option selection");
+                    assert(doc.getElementById('scoreBadgeText').textContent.trim() === "0 / 7 Answered", "Answered counter resets to '0 / 7 Answered' after clear");
+
+                    // Select Q1 Option A (correct), then go to Q2 and select Option A (wrong)
+                    doc.querySelector('#optionsContainer .option-btn[data-key="A"]').click();
+                    nextBtn.click();
+                    assert(counter.textContent.trim() === "Question 2 of 7", "Navigated to Exam Q2");
+                    doc.querySelector('#optionsContainer .option-btn[data-key="A"]').click();
+                    assert(doc.getElementById('scoreBadgeText').textContent.trim() === "2 / 7 Answered", "Answered counter shows '2 / 7 Answered'");
+
+                    // Open Submit Confirmation Modal & Submit
+                    doc.getElementById('submitExamBtn').click();
+                    const submitModal = doc.getElementById('submitExamModal');
+                    assert(submitModal.classList.contains('active'), "Submit Exam confirmation modal opens");
+                    assert(doc.getElementById('submitAnsweredCount').textContent === "2", "Submit modal reports 2 answered");
+                    assert(doc.getElementById('submitUnansweredCount').textContent === "5", "Submit modal reports 5 unanswered");
+                    assert(doc.getElementById('submitFlaggedCount').textContent === "1", "Submit modal reports 1 flagged");
+
+                    doc.getElementById('confirmSubmitExamBtn').click();
+                    const resultsView = doc.getElementById('resultsView');
+                    assert(resultsView.classList.contains('active'), "Results view is active after exam submission");
+                    assert(doc.getElementById('resultsTitle').textContent === "Exam Completed!", "Results title reads 'Exam Completed!'");
+                    assert(doc.getElementById('scorePercent').textContent === "14%", "Score percent is 14% (1/7)");
+                    assert(doc.getElementById('statTotalQ').textContent === "1 / 7", "Final Score stat shows '1 / 7'");
+                    assert(doc.getElementById('statCorrect').textContent === "1", "Wrong Answers stat shows '1'");
+                    assert(doc.getElementById('statAccuracy').textContent === "5", "Unanswered stat shows '5'");
+                    assert(!doc.getElementById('statTimeBox').hidden, "Time Taken stat box is visible in exam results");
+
+                    // 11. Test Unlimited Timer option
+                    doc.getElementById('headerTestZoneBtn').click();
+                    const unlimitedBtn = doc.querySelector('.timer-preset-btn[data-minutes="0"]');
+                    assert(unlimitedBtn !== null, "Unlimited timer preset exists");
+                    unlimitedBtn.click();
+                    sampleBtn.click();
+                    assert(timerText.textContent.includes("Unlimited"), "Unlimited timer badge displays 'Unlimited'");
+
                     document.getElementById('testOutput').innerHTML = `
                         <h2>E2E Test Results: ${passed} Passed, ${failed} Failed</h2>
                         <pre>${logs.join('\n')}</pre>

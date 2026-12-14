@@ -9,12 +9,23 @@
     // State Variables
     let currentQuestions = [];
     let currentQuestionIndex = 0;
-    let quizState = {}; // { [index]: { solved: boolean, attempts: string[], firstTryCorrect: boolean, selectedAnswer: string } }
+    let quizState = {}; // { [index]: { solved: boolean, attempts: string[], firstTryCorrect: boolean, selectedAnswer: string, flagged: boolean } }
     let rawPdfText = '';
     let wrongOptionTimer = null;
     let currentlyRedButton = null;
     let revealFrame = null;
     let editorOpener = null;
+
+    // Test Zone (Exam Mode) State
+    let selectedModeOnUpload = 'practice'; // 'practice' | 'exam'
+    let quizMode = 'practice';             // 'practice' | 'exam'
+    let examDurationMinutes = 15;          // 0 = Unlimited
+    let examRemainingSeconds = 0;
+    let examElapsedSeconds = 0;
+    let examTimerInterval = null;
+    let examSubmitted = false;
+    let examTimeExpired = false;
+
     const scrollBehavior = () => matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
 
     // Initialize PDF.js worker safely with cross-origin Blob fallback for GitHub Pages
@@ -39,8 +50,17 @@
         quizView: document.getElementById('quizView'),
         resultsView: document.getElementById('resultsView'),
 
-        // Upload zone
+        // Upload zone & Mode Switcher
+        modePracticeBtn: document.getElementById('modePracticeBtn'),
+        modeExamBtn: document.getElementById('modeExamBtn'),
+        examSetupPanel: document.getElementById('examSetupPanel'),
+        customTimerMinutes: document.getElementById('customTimerMinutes'),
+        examLoadedActions: document.getElementById('examLoadedActions'),
+        startExamLoadedBtn: document.getElementById('startExamLoadedBtn'),
         dropzone: document.getElementById('dropzone'),
+        dropzoneTitle: document.getElementById('dropzoneTitle'),
+        dropzoneSubtitle: document.getElementById('dropzoneSubtitle'),
+        browseBtnText: document.getElementById('browseBtnText'),
         pdfFileInput: document.getElementById('pdfFileInput'),
         browseBtn: document.getElementById('browseBtn'),
         loadingBox: document.getElementById('loadingBox'),
@@ -49,6 +69,7 @@
         downloadSamplePdfBtn: document.getElementById('downloadSamplePdfBtn'),
 
         // Top Header
+        headerTestZoneBtn: document.getElementById('headerTestZoneBtn'),
         headerUploadBtn: document.getElementById('headerUploadBtn'),
         headerEditorBtn: document.getElementById('headerEditorBtn'),
         logoBtn: document.getElementById('logoBtn'),
@@ -56,6 +77,9 @@
         // Quiz Viewport
         progressCounter: document.getElementById('progressCounter'),
         scoreBadgeText: document.getElementById('scoreBadgeText'),
+        examTimerBadge: document.getElementById('examTimerBadge'),
+        examTimerText: document.getElementById('examTimerText'),
+        submitExamBtn: document.getElementById('submitExamBtn'),
         progressBarFill: document.getElementById('progressBarFill'),
         questionNavStrip: document.getElementById('questionNavStrip'),
         questionText: document.getElementById('questionText'),
@@ -65,21 +89,45 @@
         copyCodeBtn: document.getElementById('copyCodeBtn'),
         copyCodeText: document.getElementById('copyCodeText'),
         optionsContainer: document.getElementById('optionsContainer'),
+        examQuestionTools: document.getElementById('examQuestionTools'),
+        flagQuestionBtn: document.getElementById('flagQuestionBtn'),
+        clearAnswerBtn: document.getElementById('clearAnswerBtn'),
         explanationBox: document.getElementById('explanationBox'),
         explanationContent: document.getElementById('explanationContent'),
         prevQuestionBtn: document.getElementById('prevQuestionBtn'),
         nextQuestionBtn: document.getElementById('nextQuestionBtn'),
 
         // Results Viewport
+        resultsTitle: document.getElementById('resultsTitle'),
+        resultsSubtitle: document.getElementById('resultsSubtitle'),
+        resultsStatsGrid: document.getElementById('resultsStatsGrid'),
         scorePercent: document.getElementById('scorePercent'),
         scoreCircleProgress: document.getElementById('scoreCircleProgress'),
         statTotalQ: document.getElementById('statTotalQ'),
+        statTotalLabel: document.getElementById('statTotalLabel'),
         statCorrect: document.getElementById('statCorrect'),
+        statCorrectLabel: document.getElementById('statCorrectLabel'),
         statAccuracy: document.getElementById('statAccuracy'),
+        statAccuracyLabel: document.getElementById('statAccuracyLabel'),
+        statTimeBox: document.getElementById('statTimeBox'),
+        statTimeTaken: document.getElementById('statTimeTaken'),
         reviewList: document.getElementById('reviewList'),
         restartQuizBtn: document.getElementById('restartQuizBtn'),
+        restartQuizLabel: document.getElementById('restartQuizLabel'),
         retryMissedBtn: document.getElementById('retryMissedBtn'),
+        retryMissedLabel: document.getElementById('retryMissedLabel'),
+        switchToPracticeBtn: document.getElementById('switchToPracticeBtn'),
         resultsUploadBtn: document.getElementById('resultsUploadBtn'),
+
+        // Submit Exam Modal
+        submitExamModal: document.getElementById('submitExamModal'),
+        closeSubmitExamBtn: document.getElementById('closeSubmitExamBtn'),
+        cancelSubmitExamBtn: document.getElementById('cancelSubmitExamBtn'),
+        confirmSubmitExamBtn: document.getElementById('confirmSubmitExamBtn'),
+        submitExamSummaryText: document.getElementById('submitExamSummaryText'),
+        submitAnsweredCount: document.getElementById('submitAnsweredCount'),
+        submitUnansweredCount: document.getElementById('submitUnansweredCount'),
+        submitFlaggedCount: document.getElementById('submitFlaggedCount'),
 
         // Editor Modal
         editorModal: document.getElementById('editorModal'),
@@ -98,7 +146,9 @@
     // ==========================================================================
     function init() {
         setupUploadEvents();
+        setupTestZoneSetupEvents();
         setupQuizControls();
+        setupSubmitExamModal();
         setupResultsControls();
         setupEditorEvents();
         setupKeyboardNavigation();
@@ -113,7 +163,7 @@
                 typeof q.correctAnswer === 'string' && Array.isArray(q.options) && q.options.length >= 2 &&
                 q.options.every(o => typeof o.key === 'string' && typeof o.text === 'string'))) {
                 resume.hidden = false;
-                resume.addEventListener('click', () => { startQuizWithQuestions(saved); resume.hidden = true; });
+                resume.addEventListener('click', () => { startQuizWithQuestions(saved, selectedModeOnUpload); resume.hidden = true; });
             }
         } catch (_) { /* Browser storage may be disabled. The quiz still works. */ }
 
@@ -127,6 +177,12 @@
         }
 
         // Header actions
+        if (elements.headerTestZoneBtn) {
+            elements.headerTestZoneBtn.addEventListener('click', () => {
+                setUploadMode('exam');
+                switchView('upload');
+            });
+        }
         if (elements.headerUploadBtn) {
             elements.headerUploadBtn.addEventListener('click', () => switchView('upload'));
         }
@@ -178,6 +234,110 @@
     }
 
     // ==========================================================================
+    // Test Zone Setup (Mode Switcher & Timer Selection)
+    // ==========================================================================
+    function setupTestZoneSetupEvents() {
+        if (elements.modePracticeBtn) {
+            elements.modePracticeBtn.addEventListener('click', () => setUploadMode('practice'));
+        }
+        if (elements.modeExamBtn) {
+            elements.modeExamBtn.addEventListener('click', () => setUploadMode('exam'));
+        }
+
+        const presetBtns = document.querySelectorAll('.timer-preset-btn');
+        presetBtns.forEach(btn => {
+            btn.addEventListener('click', () => {
+                const mins = parseInt(btn.dataset.minutes, 10);
+                setExamDuration(mins, false);
+            });
+        });
+
+        if (elements.customTimerMinutes) {
+            elements.customTimerMinutes.addEventListener('input', () => {
+                const rawVal = parseInt(elements.customTimerMinutes.value, 10);
+                if (!Number.isNaN(rawVal) && rawVal > 0) {
+                    const clamped = Math.min(360, Math.max(1, rawVal));
+                    setExamDuration(clamped, true);
+                }
+            });
+        }
+
+        if (elements.startExamLoadedBtn) {
+            elements.startExamLoadedBtn.addEventListener('click', () => {
+                if (currentQuestions && currentQuestions.length > 0) {
+                    startQuizWithQuestions(currentQuestions, 'exam');
+                }
+            });
+        }
+    }
+
+    function setUploadMode(mode) {
+        selectedModeOnUpload = mode === 'exam' ? 'exam' : 'practice';
+        const isExam = selectedModeOnUpload === 'exam';
+
+        if (elements.modePracticeBtn) {
+            elements.modePracticeBtn.classList.toggle('active', !isExam);
+            elements.modePracticeBtn.setAttribute('aria-selected', String(!isExam));
+        }
+        if (elements.modeExamBtn) {
+            elements.modeExamBtn.classList.toggle('active', isExam);
+            elements.modeExamBtn.setAttribute('aria-selected', String(isExam));
+        }
+        if (elements.examSetupPanel) {
+            elements.examSetupPanel.hidden = !isExam;
+        }
+
+        // Update upload prompt copy & sample button text
+        if (elements.dropzoneTitle) {
+            elements.dropzoneTitle.textContent = isExam
+                ? 'Upload your Exam PDF to start Test Zone'
+                : 'Drag & drop your PDF file here';
+        }
+        if (elements.browseBtnText) {
+            elements.browseBtnText.textContent = isExam ? 'Upload Exam PDF' : 'Browse PDF File';
+        }
+        if (elements.sampleQuizBtn) {
+            elements.sampleQuizBtn.querySelector('span').textContent = isExam
+                ? '⏱️ Try Sample Exam'
+                : '⚡ Try Sample Quiz';
+        }
+
+        updateLoadedExamShortcut();
+    }
+
+    function updateLoadedExamShortcut() {
+        if (!elements.examLoadedActions || !elements.startExamLoadedBtn) return;
+        const canLaunchLoaded = selectedModeOnUpload === 'exam' && currentQuestions && currentQuestions.length > 0;
+        elements.examLoadedActions.hidden = !canLaunchLoaded;
+        if (canLaunchLoaded) {
+            const label = examDurationMinutes === 0 ? 'Unlimited' : `${examDurationMinutes} min`;
+            elements.startExamLoadedBtn.textContent = `Start Test Zone (${currentQuestions.length} Qs • ${label})`;
+        }
+    }
+
+    function setExamDuration(minutes, fromCustomInput) {
+        examDurationMinutes = minutes;
+
+        const presetBtns = document.querySelectorAll('.timer-preset-btn');
+        presetBtns.forEach(btn => {
+            const btnMins = parseInt(btn.dataset.minutes, 10);
+            btn.classList.toggle('active', !fromCustomInput && btnMins === minutes);
+        });
+
+        if (elements.customTimerMinutes) {
+            const customWrap = elements.customTimerMinutes.closest('.custom-timer-wrap');
+            if (fromCustomInput) {
+                if (customWrap) customWrap.classList.add('active');
+            } else {
+                elements.customTimerMinutes.value = '';
+                if (customWrap) customWrap.classList.remove('active');
+            }
+        }
+
+        updateLoadedExamShortcut();
+    }
+
+    // ==========================================================================
     // View Switching
     // ==========================================================================
     function switchView(viewName) {
@@ -186,12 +346,15 @@
         elements.resultsView.classList.remove('active');
 
         if (viewName === 'upload') {
+            stopExamTimer();
             elements.uploadView.classList.add('active');
             elements.headerEditorBtn.style.display = 'none';
+            updateLoadedExamShortcut();
         } else if (viewName === 'quiz') {
             elements.quizView.classList.add('active');
-            elements.headerEditorBtn.style.display = 'inline-flex';
+            elements.headerEditorBtn.style.display = (quizMode === 'exam' && !examSubmitted) ? 'none' : 'inline-flex';
         } else if (viewName === 'results') {
+            stopExamTimer();
             elements.resultsView.classList.add('active');
             elements.headerEditorBtn.style.display = 'inline-flex';
         }
@@ -348,7 +511,7 @@
             showToast(`Successfully extracted ${extractedQuestions.length} questions!`);
         }
 
-        startQuizWithQuestions(extractedQuestions);
+        startQuizWithQuestions(extractedQuestions, selectedModeOnUpload);
     }
 
     function showLoading(show, text = 'Processing...') {
@@ -365,17 +528,27 @@
     // ==========================================================================
     function loadSampleQuiz() {
         if (window.SAMPLE_QUIZ && window.SAMPLE_QUIZ.length > 0) {
-            startQuizWithQuestions(window.SAMPLE_QUIZ);
-            showToast(`Loaded ${window.SAMPLE_QUIZ.length} sample questions!`);
+            startQuizWithQuestions(window.SAMPLE_QUIZ, selectedModeOnUpload);
+            const modeLabel = selectedModeOnUpload === 'exam'
+                ? (examDurationMinutes === 0 ? 'Test Zone (Unlimited)' : `Test Zone (${examDurationMinutes} min)`)
+                : 'Practice Mode';
+            showToast(`Loaded ${window.SAMPLE_QUIZ.length} sample questions in ${modeLabel}!`);
         } else {
             showToast('Sample quiz data not found.');
         }
     }
 
     // ==========================================================================
-    // Quiz State & Rendering
+    // Quiz State & Rendering (Practice Mode + Test Zone Exam Mode)
     // ==========================================================================
-    function startQuizWithQuestions(questions) {
+    function startQuizWithQuestions(questions, mode = selectedModeOnUpload) {
+        stopExamTimer();
+        quizMode = mode === 'exam' ? 'exam' : 'practice';
+        examSubmitted = false;
+        examTimeExpired = false;
+        examElapsedSeconds = 0;
+        examRemainingSeconds = examDurationMinutes > 0 ? examDurationMinutes * 60 : 0;
+
         currentQuestions = JSON.parse(JSON.stringify(questions)); // Deep clone
         currentQuestionIndex = 0;
         quizState = {};
@@ -386,13 +559,95 @@
                 solved: false,
                 attempts: [],
                 firstTryCorrect: false,
-                selectedAnswer: null
+                selectedAnswer: null,
+                flagged: false
             };
         });
 
+        configureQuizModeUI();
         renderQuestionNavStrip();
         renderCurrentQuestion();
         switchView('quiz');
+
+        if (quizMode === 'exam') {
+            startExamTimer();
+        }
+    }
+
+    function configureQuizModeUI() {
+        const isExam = quizMode === 'exam';
+        elements.quizView.classList.toggle('exam-mode', isExam);
+
+        if (elements.examTimerBadge) elements.examTimerBadge.hidden = !isExam;
+        if (elements.submitExamBtn) elements.submitExamBtn.hidden = !isExam;
+        if (elements.examQuestionTools) elements.examQuestionTools.hidden = !isExam;
+
+        if (isExam) {
+            updateExamTimerDisplay();
+        }
+    }
+
+    function formatDuration(totalSeconds) {
+        const sec = Math.max(0, Math.floor(totalSeconds));
+        const hrs = Math.floor(sec / 3600);
+        const mins = Math.floor((sec % 3600) / 60);
+        const remSec = sec % 60;
+        const mm = String(mins).padStart(2, '0');
+        const ss = String(remSec).padStart(2, '0');
+        return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+    }
+
+    function startExamTimer() {
+        stopExamTimer();
+        updateExamTimerDisplay();
+
+        examTimerInterval = setInterval(() => {
+            if (examSubmitted) {
+                stopExamTimer();
+                return;
+            }
+
+            examElapsedSeconds += 1;
+
+            if (examDurationMinutes > 0) {
+                examRemainingSeconds = Math.max(0, examRemainingSeconds - 1);
+                updateExamTimerDisplay();
+
+                if (examRemainingSeconds === 0) {
+                    stopExamTimer();
+                    submitExam(true);
+                }
+            } else {
+                updateExamTimerDisplay();
+            }
+        }, 1000);
+    }
+
+    function stopExamTimer() {
+        if (examTimerInterval) {
+            clearInterval(examTimerInterval);
+            examTimerInterval = null;
+        }
+    }
+
+    function updateExamTimerDisplay() {
+        if (!elements.examTimerBadge || !elements.examTimerText) return;
+
+        elements.examTimerBadge.classList.remove('timer-unlimited', 'timer-warning', 'timer-critical');
+
+        if (examDurationMinutes === 0) {
+            elements.examTimerBadge.classList.add('timer-unlimited');
+            elements.examTimerText.textContent = `∞ Unlimited • ${formatDuration(examElapsedSeconds)}`;
+            return;
+        }
+
+        elements.examTimerText.textContent = formatDuration(examRemainingSeconds);
+        const totalAllocated = examDurationMinutes * 60;
+        if (examRemainingSeconds <= 30) {
+            elements.examTimerBadge.classList.add('timer-critical');
+        } else if (examRemainingSeconds <= 60 || examRemainingSeconds <= totalAllocated * 0.2) {
+            elements.examTimerBadge.classList.add('timer-warning');
+        }
     }
 
     function renderQuestionNavStrip() {
@@ -416,17 +671,38 @@
     }
 
     function updatePillState(pill, idx) {
-        pill.classList.remove('active', 'solved', 'has-attempts');
+        pill.classList.remove('active', 'solved', 'has-attempts', 'exam-answered', 'exam-flagged');
         const state = quizState[idx];
 
         if (idx === currentQuestionIndex) {
             pill.classList.add('active');
         }
 
+        if (quizMode === 'exam') {
+            if (state.selectedAnswer) {
+                pill.classList.add('exam-answered');
+            }
+            if (state.flagged) {
+                pill.classList.add('exam-flagged');
+            }
+            return;
+        }
+
         if (state.solved) {
             pill.classList.add('solved');
         } else if (state.attempts.length > 0) {
             pill.classList.add('has-attempts');
+        }
+    }
+
+    function updateLiveStatusBadge() {
+        const totalQ = currentQuestions.length;
+        if (quizMode === 'exam') {
+            const answeredCount = Object.values(quizState).filter(s => Boolean(s.selectedAnswer)).length;
+            elements.scoreBadgeText.textContent = `${answeredCount} / ${totalQ} Answered`;
+        } else {
+            const solvedCount = Object.values(quizState).filter(s => s.solved).length;
+            elements.scoreBadgeText.textContent = `${solvedCount} / ${totalQ} Solved`;
         }
     }
 
@@ -447,9 +723,8 @@
         const percent = Math.round((qNum / totalQ) * 100);
         elements.progressBarFill.style.width = `${percent}%`;
 
-        // Update live score badge
-        const solvedCount = Object.values(quizState).filter(s => s.solved).length;
-        elements.scoreBadgeText.textContent = `${solvedCount} / ${totalQ} Solved`;
+        // Update live score / answered badge
+        updateLiveStatusBadge();
 
         // Update Nav strip pills
         const pills = elements.questionNavStrip.querySelectorAll('.q-nav-pill');
@@ -485,8 +760,19 @@
         // Render Options
         renderOptions(q, state);
 
-        // Render Explanation
-        if (state.solved) {
+        // Exam question tools (Flag & Clear)
+        if (quizMode === 'exam') {
+            if (elements.flagQuestionBtn) {
+                elements.flagQuestionBtn.classList.toggle('flagged', Boolean(state.flagged));
+                elements.flagQuestionBtn.querySelector('span').textContent = state.flagged ? '⚑ Flagged' : '⚑ Flag for Review';
+            }
+            if (elements.clearAnswerBtn) {
+                elements.clearAnswerBtn.disabled = !state.selectedAnswer;
+            }
+        }
+
+        // Render Explanation (Practice Mode only before submission)
+        if (quizMode === 'practice' && state.solved) {
             elements.explanationBox.classList.add('visible');
             QuizContent.render(elements.explanationContent, q.explanation || `Option ${q.correctAnswer} is the correct answer.`);
             elements.nextQuestionBtn.classList.add('next-btn-pulse');
@@ -500,7 +786,8 @@
         elements.prevQuestionBtn.disabled = (currentQuestionIndex === 0);
 
         if (currentQuestionIndex === totalQ - 1) {
-            elements.nextQuestionBtn.innerHTML = `<span>View Results</span> <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
+            const finalLabel = quizMode === 'exam' ? 'Submit Exam' : 'View Results';
+            elements.nextQuestionBtn.innerHTML = `<span>${finalLabel}</span> <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
         } else {
             elements.nextQuestionBtn.innerHTML = `<span>Next Question</span> <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>`;
         }
@@ -526,10 +813,9 @@
     }
 
     /**
-     * Renders option buttons with repeated selection capability.
-     * Wrong choices turn red temporarily with shake.
-     * Selecting another option removes the previous red state.
-     * Correct choice turns green and reveals 1-2 line explanation.
+     * Renders option buttons.
+     * In Practice Mode: repeated selection, wrong turns red temporarily, correct turns green + explanation.
+     * In Test Zone (Exam Mode): highlights chosen option without revealing correctness until submit.
      */
     function renderOptions(q, state) {
         elements.optionsContainer.innerHTML = '';
@@ -539,11 +825,16 @@
             btn.className = 'option-btn';
             btn.dataset.key = opt.key;
 
-            const isCorrect = (opt.key.toUpperCase() === q.correctAnswer.toUpperCase());
-            const isAlreadySolved = state.solved;
+            const optKeyUpper = opt.key.toUpperCase();
+            const isCorrect = (optKeyUpper === q.correctAnswer.toUpperCase());
+            const isAlreadySolved = quizMode === 'practice' && state.solved;
+            const isExamSelected = quizMode === 'exam' && state.selectedAnswer === optKeyUpper;
 
-            // Set current classes based on state
-            if (isAlreadySolved) {
+            if (quizMode === 'exam') {
+                if (isExamSelected) {
+                    btn.classList.add('exam-selected');
+                }
+            } else if (isAlreadySolved) {
                 btn.classList.add('locked');
                 if (isCorrect) {
                     btn.classList.add('correct');
@@ -552,16 +843,21 @@
                 }
             }
 
+            const statusSymbol = quizMode === 'exam' ? '●' : (isCorrect ? '✓' : '✕');
+
             btn.innerHTML = `
                 <span class="option-key">${escapeHtml(opt.key)}</span>
                 <span class="option-text"></span>
                 <span class="option-status-icon" aria-hidden="true">
-                    ${isCorrect ? '✓' : '✕'}
+                    ${statusSymbol}
                 </span>
             `;
 
             QuizContent.render(btn.querySelector('.option-text'), opt.text);
             btn.setAttribute('aria-disabled', String(isAlreadySolved));
+            if (quizMode === 'exam') {
+                btn.setAttribute('aria-pressed', String(isExamSelected));
+            }
 
             // Option selection click handler
             btn.addEventListener('click', () => {
@@ -573,7 +869,7 @@
     }
 
     /**
-     * Handles user selecting an option repeatedly
+     * Handles user selecting an option in either Practice Mode or Exam Mode
      */
     function handleOptionClick(selectedKey, clickedBtn) {
         const q = currentQuestions[currentQuestionIndex];
@@ -581,6 +877,33 @@
         const correctKey = q.correctAnswer.toUpperCase();
         selectedKey = selectedKey.toUpperCase();
 
+        // TEST ZONE (EXAM MODE): Select option without revealing answer
+        if (quizMode === 'exam') {
+            if (examSubmitted) return;
+
+            state.selectedAnswer = selectedKey;
+
+            const allOptionBtns = elements.optionsContainer.querySelectorAll('.option-btn');
+            allOptionBtns.forEach(btn => {
+                const isSelected = btn === clickedBtn;
+                btn.classList.toggle('exam-selected', isSelected);
+                btn.setAttribute('aria-pressed', String(isSelected));
+            });
+
+            if (elements.clearAnswerBtn) {
+                elements.clearAnswerBtn.disabled = false;
+            }
+            document.getElementById('answerFeedback').textContent = `Option ${selectedKey} selected.`;
+
+            updateLiveStatusBadge();
+            const pills = elements.questionNavStrip.querySelectorAll('.q-nav-pill');
+            if (pills[currentQuestionIndex]) {
+                updatePillState(pills[currentQuestionIndex], currentQuestionIndex);
+            }
+            return;
+        }
+
+        // PRACTICE MODE:
         // If the question is already solved, don't allow selecting options
         if (state.solved) {
             return;
@@ -661,9 +984,7 @@
         elements.nextQuestionBtn.classList.add('next-btn-pulse');
 
         // Update score badge and navigator strip
-        const totalQ = currentQuestions.length;
-        const solvedCount = Object.values(quizState).filter(s => s.solved).length;
-        elements.scoreBadgeText.textContent = `${solvedCount} / ${totalQ} Solved`;
+        updateLiveStatusBadge();
 
         const pills = elements.questionNavStrip.querySelectorAll('.q-nav-pill');
         if (pills[currentQuestionIndex]) {
@@ -672,16 +993,59 @@
     }
 
     // ==========================================================================
-    // Navigation Handlers
+    // Navigation & Exam Tool Handlers
     // ==========================================================================
     function setupQuizControls() {
         elements.nextQuestionBtn.addEventListener('click', handleNextQuestion);
         elements.prevQuestionBtn.addEventListener('click', handlePrevQuestion);
+
+        if (elements.submitExamBtn) {
+            elements.submitExamBtn.addEventListener('click', openSubmitExamModal);
+        }
+
+        if (elements.flagQuestionBtn) {
+            elements.flagQuestionBtn.addEventListener('click', () => {
+                if (quizMode !== 'exam' || examSubmitted) return;
+                const state = quizState[currentQuestionIndex];
+                state.flagged = !state.flagged;
+                elements.flagQuestionBtn.classList.toggle('flagged', state.flagged);
+                elements.flagQuestionBtn.querySelector('span').textContent = state.flagged ? '⚑ Flagged' : '⚑ Flag for Review';
+
+                const pills = elements.questionNavStrip.querySelectorAll('.q-nav-pill');
+                if (pills[currentQuestionIndex]) {
+                    updatePillState(pills[currentQuestionIndex], currentQuestionIndex);
+                }
+            });
+        }
+
+        if (elements.clearAnswerBtn) {
+            elements.clearAnswerBtn.addEventListener('click', () => {
+                if (quizMode !== 'exam' || examSubmitted) return;
+                const state = quizState[currentQuestionIndex];
+                state.selectedAnswer = null;
+                elements.clearAnswerBtn.disabled = true;
+
+                const allOptionBtns = elements.optionsContainer.querySelectorAll('.option-btn');
+                allOptionBtns.forEach(btn => {
+                    btn.classList.remove('exam-selected');
+                    btn.setAttribute('aria-pressed', 'false');
+                });
+
+                document.getElementById('answerFeedback').textContent = 'Selection cleared.';
+                updateLiveStatusBadge();
+                const pills = elements.questionNavStrip.querySelectorAll('.q-nav-pill');
+                if (pills[currentQuestionIndex]) {
+                    updatePillState(pills[currentQuestionIndex], currentQuestionIndex);
+                }
+            });
+        }
     }
 
     function handleNextQuestion() {
         if (currentQuestionIndex < currentQuestions.length - 1) {
             goToQuestion(currentQuestionIndex + 1);
+        } else if (quizMode === 'exam') {
+            openSubmitExamModal();
         } else {
             showQuizResults();
         }
@@ -704,7 +1068,12 @@
     function setupKeyboardNavigation() {
         window.addEventListener('keydown', (e) => {
             // Do not capture keyboard if an input/textarea or modal is active
-            if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) || document.activeElement.closest('.rich-code-viewport') || elements.editorModal.classList.contains('active')) {
+            if (
+                ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) ||
+                document.activeElement.closest('.rich-code-viewport') ||
+                elements.editorModal.classList.contains('active') ||
+                (elements.submitExamModal && elements.submitExamModal.classList.contains('active'))
+            ) {
                 return;
             }
 
@@ -748,10 +1117,152 @@
     }
 
     // ==========================================================================
+    // Exam Submit Confirmation & Grading
+    // ==========================================================================
+    function setupSubmitExamModal() {
+        if (!elements.submitExamModal) return;
+
+        const closeModal = () => elements.submitExamModal.classList.remove('active');
+
+        if (elements.closeSubmitExamBtn) elements.closeSubmitExamBtn.addEventListener('click', closeModal);
+        if (elements.cancelSubmitExamBtn) elements.cancelSubmitExamBtn.addEventListener('click', closeModal);
+        if (elements.confirmSubmitExamBtn) {
+            elements.confirmSubmitExamBtn.addEventListener('click', () => {
+                closeModal();
+                submitExam(false);
+            });
+        }
+        elements.submitExamModal.addEventListener('click', (e) => {
+            if (e.target === elements.submitExamModal) closeModal();
+        });
+        elements.submitExamModal.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                closeModal();
+            }
+        });
+    }
+
+    function openSubmitExamModal() {
+        if (quizMode !== 'exam' || examSubmitted) return;
+
+        const total = currentQuestions.length;
+        const answered = Object.values(quizState).filter(s => Boolean(s.selectedAnswer)).length;
+        const unanswered = total - answered;
+        const flagged = Object.values(quizState).filter(s => Boolean(s.flagged)).length;
+
+        if (elements.submitAnsweredCount) elements.submitAnsweredCount.textContent = answered;
+        if (elements.submitUnansweredCount) elements.submitUnansweredCount.textContent = unanswered;
+        if (elements.submitFlaggedCount) elements.submitFlaggedCount.textContent = flagged;
+
+        if (elements.submitExamSummaryText) {
+            elements.submitExamSummaryText.textContent = unanswered > 0
+                ? `You still have ${unanswered} unanswered question${unanswered === 1 ? '' : 's'}. Are you sure you want to submit your exam?`
+                : 'All questions have been answered. Ready to submit and view your score?';
+        }
+
+        elements.submitExamModal.classList.add('active');
+        if (elements.confirmSubmitExamBtn) {
+            elements.confirmSubmitExamBtn.focus();
+        }
+    }
+
+    function submitExam(autoSubmitted = false) {
+        if (examSubmitted) return;
+        examSubmitted = true;
+        examTimeExpired = Boolean(autoSubmitted);
+        stopExamTimer();
+
+        if (elements.submitExamModal) {
+            elements.submitExamModal.classList.remove('active');
+        }
+
+        if (autoSubmitted) {
+            showToast("Time's up! Your exam has been submitted.");
+        } else {
+            showToast('Exam submitted! Here is your score breakdown.');
+        }
+
+        showQuizResults();
+    }
+
+    // ==========================================================================
     // Results & Summary
     // ==========================================================================
     function showQuizResults() {
         const total = currentQuestions.length;
+
+        if (quizMode === 'exam') {
+            let correctCount = 0;
+            let wrongCount = 0;
+            let unansweredCount = 0;
+
+            currentQuestions.forEach((q, idx) => {
+                const state = quizState[idx];
+                const chosen = state.selectedAnswer ? state.selectedAnswer.toUpperCase() : null;
+                if (!chosen) {
+                    unansweredCount += 1;
+                } else if (chosen === q.correctAnswer.toUpperCase()) {
+                    correctCount += 1;
+                } else {
+                    wrongCount += 1;
+                }
+            });
+
+            const percent = total > 0 ? Math.round((correctCount / total) * 100) : 0;
+            const timeTakenStr = formatDuration(examElapsedSeconds);
+
+            if (elements.resultsTitle) {
+                elements.resultsTitle.textContent = examTimeExpired ? "Time's Up — Exam Submitted!" : 'Exam Completed!';
+            }
+            if (elements.resultsSubtitle) {
+                elements.resultsSubtitle.textContent = `You scored ${correctCount} out of ${total} (${percent}%) in ${timeTakenStr}.`;
+            }
+
+            if (elements.resultsStatsGrid) elements.resultsStatsGrid.classList.add('exam-grid');
+            elements.scorePercent.textContent = `${percent}%`;
+            elements.statTotalQ.textContent = `${correctCount} / ${total}`;
+            if (elements.statTotalLabel) elements.statTotalLabel.textContent = 'Final Score';
+
+            elements.statCorrect.textContent = wrongCount;
+            if (elements.statCorrectLabel) elements.statCorrectLabel.textContent = 'Wrong Answers';
+
+            elements.statAccuracy.textContent = unansweredCount;
+            if (elements.statAccuracyLabel) elements.statAccuracyLabel.textContent = 'Unanswered';
+
+            if (elements.statTimeBox) elements.statTimeBox.hidden = false;
+            if (elements.statTimeTaken) elements.statTimeTaken.textContent = timeTakenStr;
+
+            if (elements.restartQuizLabel) elements.restartQuizLabel.textContent = 'Retake Exam';
+            if (elements.retryMissedLabel) elements.retryMissedLabel.textContent = 'Retake Missed Questions';
+            if (elements.switchToPracticeBtn) elements.switchToPracticeBtn.hidden = false;
+
+            const radius = 54;
+            const circumference = 2 * Math.PI * radius;
+            const offset = circumference - (percent / 100) * circumference;
+            elements.scoreCircleProgress.style.strokeDasharray = `${circumference} ${circumference}`;
+            elements.scoreCircleProgress.style.strokeDashoffset = offset;
+
+            renderReviewList();
+            switchView('results');
+            return;
+        }
+
+        // PRACTICE MODE RESULTS
+        if (elements.resultsTitle) elements.resultsTitle.textContent = 'Quiz Completed!';
+        if (elements.resultsSubtitle) {
+            elements.resultsSubtitle.textContent = 'Great job practicing! Review your detailed question breakdown and retry any missed questions below.';
+        }
+        if (elements.resultsStatsGrid) elements.resultsStatsGrid.classList.remove('exam-grid');
+        if (elements.statTimeBox) elements.statTimeBox.hidden = true;
+        if (elements.switchToPracticeBtn) elements.switchToPracticeBtn.hidden = true;
+
+        if (elements.statTotalLabel) elements.statTotalLabel.textContent = 'Total Questions';
+        if (elements.statCorrectLabel) elements.statCorrectLabel.textContent = 'Questions Solved';
+        if (elements.statAccuracyLabel) elements.statAccuracyLabel.textContent = 'First-Try Accuracy';
+        if (elements.restartQuizLabel) elements.restartQuizLabel.textContent = 'Restart Full Quiz';
+        if (elements.retryMissedLabel) elements.retryMissedLabel.textContent = 'Retry Missed Questions';
+
         const solved = Object.values(quizState).filter(s => s.solved).length;
         const firstTryCount = Object.values(quizState).filter(s => s.firstTryCorrect).length;
         const percent = Math.round((solved / total) * 100);
@@ -783,11 +1294,31 @@
             const item = document.createElement('div');
             item.className = 'review-item';
 
-            const statusBadge = state.firstTryCorrect 
-                ? '<span style="color:#10b981; font-weight:600;">✓ Correct (1st Try)</span>'
-                : (state.solved 
-                    ? `<span style="color:#f59e0b; font-weight:600;">✓ Solved (${state.attempts.length} retries)</span>`
-                    : '<span style="color:#ef4444; font-weight:600;">✕ Unsolved</span>');
+            let statusBadge = '';
+            let yourAnswerHtml = '';
+
+            if (quizMode === 'exam') {
+                const chosen = state.selectedAnswer ? state.selectedAnswer.toUpperCase() : null;
+                const isCorrect = chosen === q.correctAnswer.toUpperCase();
+                if (!chosen) {
+                    statusBadge = '<span style="color:#f59e0b; font-weight:600;">— Unanswered</span>';
+                    yourAnswerHtml = '<div class="review-your-ans your-ans-skipped"><strong>Your Answer:</strong> Not answered</div>';
+                } else if (isCorrect) {
+                    statusBadge = '<span style="color:#10b981; font-weight:600;">✓ Correct</span>';
+                    const chosenOpt = q.options.find(o => o.key.toUpperCase() === chosen);
+                    yourAnswerHtml = `<div class="review-your-ans your-ans-correct">Your Answer (${escapeHtml(chosen)}): ${escapeHtml(chosenOpt ? chosenOpt.text : '')}</div>`;
+                } else {
+                    statusBadge = '<span style="color:#ef4444; font-weight:600;">✕ Wrong</span>';
+                    const chosenOpt = q.options.find(o => o.key.toUpperCase() === chosen);
+                    yourAnswerHtml = `<div class="review-your-ans your-ans-wrong">Your Answer (${escapeHtml(chosen)}): ${escapeHtml(chosenOpt ? chosenOpt.text : '')}</div>`;
+                }
+            } else {
+                statusBadge = state.firstTryCorrect
+                    ? '<span style="color:#10b981; font-weight:600;">✓ Correct (1st Try)</span>'
+                    : (state.solved
+                        ? `<span style="color:#f59e0b; font-weight:600;">✓ Solved (${state.attempts.length} retries)</span>`
+                        : '<span style="color:#ef4444; font-weight:600;">✕ Unsolved</span>');
+            }
 
             const correctOpt = q.options.find(o => o.key === q.correctAnswer);
             const correctText = correctOpt ? correctOpt.text : '';
@@ -810,6 +1341,7 @@
                 </div>
                 ${codeSnippetHtml}
                 ${subPromptHtml}
+                ${yourAnswerHtml}
                 <div class="review-ans-row">
                     <strong>Correct Option (${escapeHtml(q.correctAnswer)}):</strong> ${escapeHtml(correctText)}
                 </div>
@@ -818,6 +1350,14 @@
 
             QuizContent.render(item.querySelector('.review-q-title'), `Q${idx + 1}. ${promptText}`);
             if (subPromptText) QuizContent.render(item.querySelector('.review-q-subprompt'), subPromptText);
+            if (quizMode === 'exam') {
+                const yourRow = item.querySelector('.review-your-ans');
+                if (yourRow && state.selectedAnswer) {
+                    const chosen = state.selectedAnswer.toUpperCase();
+                    const chosenOpt = q.options.find(o => o.key.toUpperCase() === chosen);
+                    QuizContent.render(yourRow, `Your Answer (${chosen}): ${chosenOpt ? chosenOpt.text : ''}`);
+                }
+            }
             QuizContent.render(item.querySelector('.review-ans-row'), `Correct Option (${q.correctAnswer}): ${correctText}`);
             if (q.explanation) QuizContent.render(item.querySelector('.review-exp-row'), `Explanation: ${q.explanation}`);
             elements.reviewList.appendChild(item);
@@ -826,18 +1366,28 @@
 
     function setupResultsControls() {
         elements.restartQuizBtn.addEventListener('click', () => {
-            startQuizWithQuestions(currentQuestions);
+            startQuizWithQuestions(currentQuestions, quizMode);
         });
 
         elements.retryMissedBtn.addEventListener('click', () => {
-            const missedQuestions = currentQuestions.filter((q, idx) => !quizState[idx].firstTryCorrect);
+            const missedQuestions = quizMode === 'exam'
+                ? currentQuestions.filter((q, idx) => !quizState[idx].selectedAnswer || quizState[idx].selectedAnswer.toUpperCase() !== q.correctAnswer.toUpperCase())
+                : currentQuestions.filter((q, idx) => !quizState[idx].firstTryCorrect);
+
             if (missedQuestions.length === 0) {
-                showToast('Congratulations! You solved all questions on the first attempt.');
+                showToast('Congratulations! You got every question right!');
                 return;
             }
-            startQuizWithQuestions(missedQuestions);
-            showToast(`Retrying ${missedQuestions.length} missed/retried questions!`);
+            startQuizWithQuestions(missedQuestions, quizMode);
+            showToast(`Retrying ${missedQuestions.length} missed question${missedQuestions.length === 1 ? '' : 's'}!`);
         });
+
+        if (elements.switchToPracticeBtn) {
+            elements.switchToPracticeBtn.addEventListener('click', () => {
+                startQuizWithQuestions(currentQuestions, 'practice');
+                showToast('Switched to Practice Mode!');
+            });
+        }
 
         elements.resultsUploadBtn.addEventListener('click', () => {
             switchView('upload');
@@ -1017,7 +1567,7 @@
         }
 
         closeEditorModal();
-        startQuizWithQuestions(updatedList);
+        startQuizWithQuestions(updatedList, quizMode);
         try {
             localStorage.setItem('quizview.questions', JSON.stringify(updatedList));
             showToast('Quiz saved in this browser.');

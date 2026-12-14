@@ -1240,3 +1240,349 @@ button:focus-visible, [tabindex]:focus-visible, input:focus-visible, textarea:fo
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* ==========================================================================
+   Test Zone (Exam Mode) & Timer Setup
+   ========================================================================== */
+.btn-success {
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #ffffff;
+    box-shadow: 0 4px 14px var(--success-glow);
+}
+
+.btn-success:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 20px rgba(16, 185, 129, 0.38);
+    background: linear-gradient(135deg, #18c78d, #059669);
+}
+
+.mode-switcher {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.65rem;
+    padding: 0.45rem;
+    background: rgba(9, 13, 22, 0.7);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    margin-bottom: 1.25rem;
+}
+
+.mode-tab-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    padding: 0.7rem 0.9rem;
+    color: var(--text-secondary);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.15rem;
+    font-family: inherit;
+    transition: all 0.2s ease;
+}
+
+.mode-tab-btn:hover {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-primary);
+}
+
+.mode-tab-btn.active {
+    background: rgba(99, 102, 241, 0.18);
+    border-color: rgba(99, 102, 241, 0.5);
+    color: var(--text-bright);
+    box-shadow: 0 0 18px rgba(99, 102, 241, 0.18);
+}
+
+.mode-tab-title {
+    font-size: 0.95rem;
+    font-weight: 700;
+}
+
+.mode-tab-desc {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+.mode-tab-btn.active .mode-tab-desc {
+    color: #c7d2fe;
+}
+
+.exam-setup-panel {
+    background: rgba(15, 23, 42, 0.75);
+    border: 1px solid rgba(99, 102, 241, 0.28);
+    border-radius: var(--radius-md);
+    padding: 1rem 1.15rem;
+    margin-bottom: 1.25rem;
+    text-align: left;
+}
+
+.exam-setup-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-bottom: 0.75rem;
+}
+
+.exam-setup-label {
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: #c7d2fe;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.exam-setup-hint {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.timer-presets-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.timer-preset-btn {
+    min-height: 38px;
+    padding: 0.45rem 0.9rem;
+    border-radius: var(--radius-full);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.timer-preset-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-bright);
+    border-color: var(--border-hover);
+}
+
+.timer-preset-btn.active {
+    background: rgba(99, 102, 241, 0.24);
+    border-color: var(--primary);
+    color: #ffffff;
+    box-shadow: 0 0 12px rgba(99, 102, 241, 0.3);
+}
+
+.custom-timer-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0 0.65rem;
+    min-height: 38px;
+    border-radius: var(--radius-full);
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid var(--border-subtle);
+    transition: border-color 0.2s ease;
+}
+
+.custom-timer-wrap:focus-within,
+.custom-timer-wrap.active {
+    border-color: var(--primary);
+    box-shadow: 0 0 10px rgba(99, 102, 241, 0.25);
+}
+
+.custom-timer-input {
+    width: 66px;
+    background: transparent;
+    border: none;
+    color: var(--text-bright);
+    font-family: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    outline: none;
+    text-align: center;
+}
+
+.custom-timer-unit {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+}
+
+.exam-loaded-actions {
+    margin-top: 0.9rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--border-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+}
+
+/* Top bar & Timer badge during Exam */
+.quiz-top-right {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+.exam-timer-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.86rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    padding: 0.35rem 0.85rem;
+    border-radius: var(--radius-full);
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #7dd3fc;
+}
+
+.exam-timer-badge.timer-unlimited {
+    background: rgba(99, 102, 241, 0.14);
+    border-color: rgba(99, 102, 241, 0.35);
+    color: #c7d2fe;
+}
+
+.exam-timer-badge.timer-warning {
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(245, 158, 11, 0.5);
+    color: #fcd34d;
+}
+
+.exam-timer-badge.timer-critical {
+    background: rgba(239, 68, 68, 0.2);
+    border-color: rgba(239, 68, 68, 0.65);
+    color: #fca5a5;
+    animation: pulseTimer 1.2s infinite;
+}
+
+@keyframes pulseTimer {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.45); }
+    50% { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+}
+
+/* Exam Mode Option Selection & Nav Pills */
+.option-btn.exam-selected {
+    background: rgba(99, 102, 241, 0.2);
+    border-color: var(--primary);
+    color: #ffffff;
+    box-shadow: 0 0 18px rgba(99, 102, 241, 0.25);
+}
+
+.option-btn.exam-selected .option-key {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #ffffff;
+}
+
+.option-btn.exam-selected .option-status-icon {
+    opacity: 1;
+    color: #a5b4fc;
+}
+
+.q-nav-pill.exam-answered {
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(56, 189, 248, 0.16);
+    color: #bae6fd;
+}
+
+.q-nav-pill.exam-flagged {
+    border-color: var(--warning);
+    box-shadow: inset 0 -3px 0 var(--warning);
+}
+
+.exam-question-tools {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+#flagQuestionBtn.flagged {
+    color: #fcd34d;
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.4);
+}
+
+/* Submit Confirmation Modal */
+.modal-dialog-sm {
+    max-width: 460px;
+}
+
+.submit-summary-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.75rem;
+}
+
+.submit-stat-pill {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    padding: 0.85rem 0.5rem;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.submit-stat-num {
+    font-size: 1.35rem;
+    font-weight: 800;
+    color: var(--text-bright);
+}
+
+.submit-stat-label {
+    font-size: 0.76rem;
+    color: var(--text-secondary);
+}
+
+/* Exam Results Grid & Review Rows */
+.results-stats-grid.exam-grid {
+    grid-template-columns: repeat(4, 1fr);
+}
+
+.review-your-ans {
+    font-size: 0.88rem;
+    margin-bottom: 0.35rem;
+}
+
+.review-your-ans.your-ans-correct {
+    color: #6ee7b7;
+}
+
+.review-your-ans.your-ans-wrong {
+    color: #fca5a5;
+}
+
+.review-your-ans.your-ans-skipped {
+    color: #fcd34d;
+}
+
+@media (max-width: 720px) {
+    .results-stats-grid.exam-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 640px) {
+    .mode-switcher {
+        grid-template-columns: 1fr;
+    }
+
+    .results-stats-grid.exam-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .submit-summary-stats {
+        grid-template-columns: 1fr;
+    }
+
+    .quiz-top-right {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
+

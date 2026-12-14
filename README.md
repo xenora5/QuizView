@@ -19,6 +19,11 @@ Hosted directly on **GitHub Pages** with zero backend or build configuration req
   - Dynamic "Question X of Y" counter and smooth progress bar.
   - Interactive Question Jump Strip (Pills) displaying answered, attempted, and active questions.
   - Live Solved & Accuracy counter.
+- **⏱️ Test Zone (Exam Mode)**:
+  - Switch to **Test Zone** on the upload screen or from the top header.
+  - Choose preset countdown timers (`5`, `15`, `30`, `60` min), a custom minute duration, or **∞ Unlimited** (elapsed stopwatch).
+  - Select options, flag questions for review, and clear choices without spoilers until you click **Submit Exam** (or when the timer expires).
+  - View a full exam score report with Final Score, Wrong, Unanswered, Time Taken, and side-by-side answer review.
 - **🏆 Comprehensive Results Screen**:
   - Animated SVG circular score indicator.
   - Detailed breakdown of all questions, answers, and explanations.
