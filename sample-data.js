@@ -71,6 +71,19 @@ window.SAMPLE_QUIZ = [
     {
         id: 6,
         number: 6,
+        question: "What is the output of the following C++ program? #include <iostream> using namespace std; int main() { int x = 15; cout << \"Value: \" << x; return 0; }",
+        options: [
+            { key: "A", text: "Value: 0" },
+            { key: "B", text: "Value: 15" },
+            { key: "C", text: "Value: x" },
+            { key: "D", text: "Compilation Error" }
+        ],
+        correctAnswer: "B",
+        explanation: "The variable 'x' is initialized with 15, and cout prints 'Value: ' followed by 15. The program exits successfully returning 0."
+    },
+    {
+        id: 7,
+        number: 7,
         question: "Which data structure operates on a First-In, First-Out (FIFO) principle?",
         options: [
             { key: "A", text: "Queue" },

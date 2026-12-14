@@ -333,24 +333,53 @@ class MCQParser {
      * @param {string} rawText 
      * @returns {{ prompt: string, code: string|null, subPrompt: string|null }}
      */
+    /**
+     * Splits a question string into prompt, code snippet, and optional sub-prompt.
+     * Robustly detects code in Markdown blocks, multi-line questions, single-line merged questions,
+     * questions starting with preprocessor/import directives, or questions with code followed by a prompt.
+     * @param {string} rawText 
+     * @returns {{ prompt: string, code: string|null, subPrompt: string|null }}
+     */
     extractQuestionAndCode(rawText) {
         if (!rawText || typeof rawText !== 'string') {
             return { prompt: '', code: null, subPrompt: null };
         }
 
-        const trimmed = rawText.trim();
+        let trimmed = rawText.trim();
         if (/\$|\\[([]/.test(trimmed)) return { prompt: trimmed, code: null, subPrompt: null };
+        // Strip any leading question numbering if passed directly
+        trimmed = trimmed.replace(/^(?:(?:Question|Que|Q)\s*[-.:#]?\s*\d+|\d+\s*[.):\-]|\(\d+\))\s*/i, '').trim();
 
         // 1. Check for Markdown code fences ```lang ... ```
         const fenceMatch = trimmed.match(/([\s\S]*?)```(?:[a-zA-Z0-9_-]+)?\s*\n?([\s\S]*?)```([\s\S]*)/);
         if (fenceMatch) {
             const prompt = fenceMatch[1].trim();
-            const code = fenceMatch[2].trim();
+            const code = this.formatCodeSnippet(fenceMatch[2].trim());
             const subPrompt = fenceMatch[3].trim() || null;
             return { prompt: prompt || 'Analyze the following code:', code, subPrompt };
         }
 
-        // 2. Multi-line question with code segment
+        // 2. Direct code-start indicator check (e.g. #include, using namespace, import, class, int main)
+        // This directly handles merged single-line questions like:
+        // "What is the output of the following C++ program? #include <iostream> using namespace std; int main() { ... }"
+        const codeStartRegex = /(?:^|\s+)(#(?:include|define|pragma)\b|using\s+namespace\b|(?:public\s+|private\s+|protected\s+)?(?:class|struct|interface|enum)\b|(?:(?:int|void|float|double|bool|auto)\s+main\s*\()|def\s+\w+\s*\(|function\s+\w*\s*\(|from\s+\w+\s+import|import\s+(?:java|os|sys|math|react|[a-z0-9_.]+\*?);?)/i;
+        const codeStartMatch = trimmed.match(codeStartRegex);
+        if (codeStartMatch && codeStartMatch.index !== undefined) {
+            const matchIndex = codeStartMatch.index + (codeStartMatch[0].startsWith(' ') ? 1 : 0);
+            const promptPart = trimmed.slice(0, matchIndex).trim();
+            const codePart = trimmed.slice(matchIndex).trim();
+
+            if (this.hasCodeIndicators(codePart)) {
+                const splitResult = this.splitTrailingQuestionFromCode(codePart);
+                return {
+                    prompt: promptPart || 'What is the output of the following code?',
+                    code: this.formatCodeSnippet(splitResult.code),
+                    subPrompt: splitResult.subPrompt
+                };
+            }
+        }
+
+        // 3. Multi-line question with code segment
         if (trimmed.includes('\n')) {
             const lines = trimmed.split('\n');
             let firstCodeIdx = -1;
@@ -362,7 +391,7 @@ class MCQParser {
                     if (firstCodeIdx === -1) firstCodeIdx = i;
                     lastCodeIdx = i;
                 } else if (firstCodeIdx !== -1) {
-                    // Check if line continues a code block (e.g. closing brace, empty line, or comment)
+                    // Check if line continues a code block (closing brace, empty line, or comment)
                     if (line === '}' || line === '};' || line.startsWith('//') || line.startsWith('/*') || !line) {
                         lastCodeIdx = i;
                     }
@@ -375,7 +404,7 @@ class MCQParser {
                 const subPromptLines = lines.slice(lastCodeIdx + 1).map(l => l.trim()).filter(Boolean);
 
                 const prompt = promptLines.join(' ').trim();
-                const code = codeLines.join('\n').trimEnd();
+                const code = this.formatCodeSnippet(codeLines.join('\n').trimEnd());
                 const subPrompt = subPromptLines.length > 0 ? subPromptLines.join(' ').trim() : null;
 
                 if (code.length > 0) {
@@ -388,11 +417,25 @@ class MCQParser {
             }
         }
 
-        // 3. Single-line code detection:
-        // Handles "What is the output of following code? int i = 0; for(int i = 0; i < n; i++){ cout<<arr[i]; }"
-        const introRegex = /^(.*?(?:output\s+(?:of|from)\s+(?:the\s+)?following(?:\s+code|\s+snippet|\s+program)?|consider\s+(?:the\s+)?(?:following\s+)?code|what\s+will\s+(?:the\s+following|this)\s+(?:code|program|function)\s+(?:print|output|return)|given\s+the\s+(?:following\s+)?(?:code|function|snippet))[:?]?)\s+([a-zA-Z#_].*)/i;
-        const introMatch = trimmed.match(introRegex);
+        // 4. Single-line code boundary detection using ? or : followed by code keywords
+        // e.g. "What is the output of the following code? int a = 5; int b = 10; cout << (a + b);"
+        const punctuationBoundary = trimmed.match(/^(.*?[?:])\s+((?:(?:public\s+|private\s+|protected\s+|static\s+|const\s+|let\s+|var\s+|auto\s+)?(?:int|void|float|double|char|bool|long|short|unsigned|class|struct|def|function|String|size_t)\b|for\s*\(|while\s*\(|if\s*\(|cout\s*<<|cin\s*>>|printf\s*\(|scanf\s*\(|print\s*\(|console\.log|System\.out|std::|[a-zA-Z_]\w*\s*=\s*).*)$/i);
+        if (punctuationBoundary) {
+            const promptPart = punctuationBoundary[1].trim();
+            const codePart = punctuationBoundary[2].trim();
+            if (this.hasCodeIndicators(codePart)) {
+                const splitResult = this.splitTrailingQuestionFromCode(codePart);
+                return {
+                    prompt: promptPart,
+                    code: this.formatCodeSnippet(splitResult.code),
+                    subPrompt: splitResult.subPrompt
+                };
+            }
+        }
 
+        // 5. Question intro phrasing detection (e.g. "What will the following C++ program print...")
+        const introRegex = /^(.*?(?:output\s+(?:of|from)\s+(?:the\s+)?(?:following|given).*?(?:code|snippet|program|function)?|consider\s+(?:the\s+)?(?:following|given)?.*?(?:code|snippet|program)?|what\s+will\s+(?:the\s+following|this|the\s+given)\s+.*?(?:print|output|return)|given\s+the\s+(?:following|given)?\s*.*?(?:code|function|snippet|program))[:?]?)\s+([a-zA-Z#_].*)/i;
+        const introMatch = trimmed.match(introRegex);
         if (introMatch) {
             const promptCandidate = introMatch[1].trim();
             const restCandidate = introMatch[2].trim();
@@ -407,7 +450,7 @@ class MCQParser {
             }
         }
 
-        // 4. Code indicator check without explicit intro phrase
+        // 6. Code indicator check where code comes first, followed by question prompt
         // e.g. "int a = 5; int b = 10; cout << (a + b); What will be printed?"
         if (this.hasCodeIndicators(trimmed)) {
             const splitResult = this.splitTrailingQuestionFromCode(trimmed);
@@ -434,11 +477,11 @@ class MCQParser {
         if (!line) return false;
         const trimmed = line.trim();
 
-        // Common code line endings
+        // Common code line endings (semicolon, braces, or Python block colon)
         if (/[;{}]$/.test(trimmed)) return true;
 
         // Keywords at line start or statements
-        if (/^(?:#include|import|from|using\s+namespace|def|class|struct|interface|enum|public|private|protected|static|void|int|float|double|char|bool|long|short|unsigned|const|let|var|auto|return|typedef)\b/.test(trimmed)) return true;
+        if (/^(?:#include|#define|#pragma|import|from|using\s+namespace|def|class|struct|interface|enum|public|private|protected|static|void|int|float|double|char|bool|long|short|unsigned|const|let|var|auto|return|typedef|elif|except|finally)\b/.test(trimmed)) return true;
 
         // Control flow & loops
         if (/^(?:for|while|if|else\s+if|else|switch|case|catch|try|do)\b/.test(trimmed)) return true;
@@ -448,6 +491,9 @@ class MCQParser {
 
         // Code syntax operators
         if (/(?:->|::|<<|>>|\+\+|--|==|!=|\+=|-=|\*=|\/=|&&|\|\|)/.test(trimmed)) return true;
+
+        // Variable assignment at start of line (e.g. x = [1, 2, 3] or count = 0)
+        if (/^[a-zA-Z_]\w*(?:\[[^\]]*\])?\s*=\s*(?:[\[\(\{'"]|\d+|True|False|None|null|true|false|[a-zA-Z_]\w*(?:\s*[+\-*/%]\s*|\s*\(|$))/.test(trimmed)) return true;
 
         // Single closing or opening braces/parentheses
         if (/^[{}()\[\];,]+$/.test(trimmed)) return true;
@@ -462,9 +508,11 @@ class MCQParser {
         if (!str) return false;
         const semicolonCount = (str.match(/;/g) || []).length;
         const braceCount = (str.match(/[{}]/g) || []).length;
-        const keywordMatch = /(?:#include|def\s+\w+|for\s*\(|while\s*\(|cout\s*<<|cin\s*>>|printf\s*\(|System\.out|console\.log|int\s+\w+|float\s+\w+|char\s+\w+|return\b)/.test(str);
+        const preprocessorMatch = /#(?:include|define|pragma)\b/.test(str);
+        const keywordMatch = /(?:#include|def\s+\w+|for\s*\(|while\s*\(|cout\s*<<|cin\s*>>|printf\s*\(|System\.out|console\.log|int\s+\w+|float\s+\w+|char\s+\w+|return\b|using\s+namespace)/.test(str);
 
-        return (semicolonCount >= 1 && (braceCount >= 1 || keywordMatch)) || 
+        return preprocessorMatch ||
+               (semicolonCount >= 1 && (braceCount >= 1 || keywordMatch)) || 
                (keywordMatch && (semicolonCount >= 1 || braceCount >= 1)) ||
                (semicolonCount >= 2);
     }
@@ -474,57 +522,138 @@ class MCQParser {
      * Especially useful when code from PDF is squished into one line.
      */
     formatCodeSnippet(rawCode) {
-        if (!rawCode) return '';
-        const trimmed = rawCode.trim();
+        if (!rawCode || typeof rawCode !== 'string') return '';
+        let code = rawCode.trim();
 
-        // If it already contains multiple lines, normalize indentation
-        if (trimmed.includes('\n')) {
-            const lines = trimmed.split('\n');
-            return lines.map(l => l.trimEnd()).join('\n');
-        }
+        // 1. Separate preprocessor directives (#include <...>, #include "...", #define ...)
+        code = code.replace(/(#(?:include\s*<[^>]+>|include\s*"[^"]+"|define\s+[^\n;]+|pragma\s+[^\n;]+))\s*/gi, '$1\n');
 
-        // Single-line code: insert newlines after semicolons and braces
+        // Ensure proper blank line between includes/namespaces and code blocks
+        code = code.replace(/(using\s+namespace\s+[^;]+;)\s*(?=(?:int|void|float|double|char|bool|class|struct|def)\s+\w+)/gi, '$1\n\n');
+
+        // 2. Token-by-token formatting with state machine
         let formatted = '';
-        let inParen = 0;
+        let inParen = 0;       // tracks ( ... ) so semicolons in for(;;) don't break lines
+        let inBracket = 0;     // tracks [ ... ]
+        let inSingleQuote = false;
+        let inDoubleQuote = false;
         let indentLevel = 0;
-        const getIndent = () => '    '.repeat(Math.max(0, indentLevel));
+        const indentStr = () => '    '.repeat(Math.max(0, indentLevel));
 
-        for (let i = 0; i < trimmed.length; i++) {
-            const ch = trimmed[i];
+        const skipSpacesAndSingleNewline = (idx) => {
+            while (code[idx + 1] === ' ' || code[idx + 1] === '\t') idx++;
+            if (code[idx + 1] === '\r' && code[idx + 2] === '\n') idx += 2;
+            else if (code[idx + 1] === '\n') idx++;
+            while (code[idx + 1] === ' ' || code[idx + 1] === '\t') idx++;
+            return idx;
+        };
 
+        for (let i = 0; i < code.length; i++) {
+            const ch = code[i];
+            const prevCh = i > 0 ? code[i - 1] : '';
+
+            // Handle string and char literals
+            if (ch === '"' && prevCh !== '\\' && !inSingleQuote) {
+                inDoubleQuote = !inDoubleQuote;
+                formatted += ch;
+                continue;
+            }
+            if (ch === "'" && prevCh !== '\\' && !inDoubleQuote) {
+                inSingleQuote = !inSingleQuote;
+                formatted += ch;
+                continue;
+            }
+            if (inDoubleQuote || inSingleQuote) {
+                formatted += ch;
+                continue;
+            }
+
+            // Track parentheses and brackets
             if (ch === '(') inParen++;
             else if (ch === ')') inParen = Math.max(0, inParen - 1);
+            else if (ch === '[') inBracket++;
+            else if (ch === ']') inBracket = Math.max(0, inBracket - 1);
 
+            // Handle newline already in source
+            if (ch === '\n') {
+                formatted += '\n' + indentStr();
+                while (code[i + 1] === ' ' || code[i + 1] === '\t') i++;
+                continue;
+            }
+
+            // Handle opening brace {
             if (ch === '{') {
                 indentLevel++;
-                formatted += ' {\n' + getIndent();
-                while (trimmed[i + 1] === ' ') i++;
-                continue;
-            } else if (ch === '}') {
-                indentLevel = Math.max(0, indentLevel - 1);
-                formatted += '\n' + getIndent() + '}';
-                if (trimmed[i + 1] && trimmed[i + 1] !== ';') {
-                    formatted += '\n' + getIndent();
+                if (formatted.length > 0 && !/\s$/.test(formatted)) {
+                    formatted += ' ';
                 }
-                while (trimmed[i + 1] === ' ') i++;
+                formatted += '{\n' + indentStr();
+                i = skipSpacesAndSingleNewline(i);
                 continue;
-            } else if (ch === ';' && inParen === 0) {
-                formatted += ';\n' + getIndent();
-                while (trimmed[i + 1] === ' ') i++;
+            }
+
+            // Handle closing brace }
+            if (ch === '}') {
+                indentLevel = Math.max(0, indentLevel - 1);
+                if (!formatted.endsWith('\n' + indentStr())) {
+                    formatted = formatted.trimEnd() + '\n' + indentStr();
+                }
+                formatted += '}';
+                const rest = code.slice(i + 1).trim();
+                if (rest && !/^(?:;|else\b|catch\b|while\s*\(|,|\))/.test(rest)) {
+                    formatted += '\n' + indentStr();
+                    i = skipSpacesAndSingleNewline(i);
+                } else if (rest && /^(?:else\b|catch\b)/.test(rest)) {
+                    formatted += ' ';
+                    while (code[i + 1] === ' ' || code[i + 1] === '\t') i++;
+                } else {
+                    while (code[i + 1] === ' ' || code[i + 1] === '\t') i++;
+                }
+                continue;
+            }
+
+            // Handle semicolon ;
+            if (ch === ';' && inParen === 0 && inBracket === 0) {
+                formatted += ';';
+                const rest = code.slice(i + 1).trim();
+                if (rest && rest[0] !== '}') {
+                    formatted += '\n' + indentStr();
+                    i = skipSpacesAndSingleNewline(i);
+                } else {
+                    while (code[i + 1] === ' ' || code[i + 1] === '\t') i++;
+                }
                 continue;
             }
 
             formatted += ch;
         }
 
-        return formatted.trim();
+        // Post-processing cleanup: normalize excessive blank lines
+        const lines = formatted.split('\n');
+        const cleanedLines = [];
+        let prevEmpty = false;
+
+        for (let j = 0; j < lines.length; j++) {
+            const trimmedLine = lines[j].trimEnd();
+            if (trimmedLine.trim() === '') {
+                if (!prevEmpty && cleanedLines.length > 0) {
+                    cleanedLines.push('');
+                    prevEmpty = true;
+                }
+            } else {
+                cleanedLines.push(trimmedLine);
+                prevEmpty = false;
+            }
+        }
+
+        return cleanedLines.join('\n').trim();
     }
 
     /**
      * Detects if a code block is followed by a question prompt
      */
     splitTrailingQuestionFromCode(str) {
-        const trailingQMatch = str.match(/(.*?)(?:(?:\}\s*|\;\s*)(What\s+.*|Find\s+.*|Which\s+.*|The\s+output\s+.*|\?\s*))$/i);
+        const trailingQMatch = str.match(/^([\s\S]*?[};])\s+((?:What|Find|Which|The\s+output|Determine|Calculate|How\s+many|Predict)\b[\s\S]*|\?)$/i);
         if (trailingQMatch) {
             return {
                 code: trailingQMatch[1].trim(),

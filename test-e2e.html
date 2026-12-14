@@ -43,9 +43,9 @@
                     const quizView = doc.getElementById('quizView');
                     assert(quizView.classList.contains('active'), "Quiz view is activated after clicking Sample Quiz");
 
-                    // 4. Verify Progress Counter shows "Question 1 of 6"
+                    // 4. Verify Progress Counter shows "Question 1 of 7"
                     const counter = doc.getElementById('progressCounter');
-                    assert(counter.textContent.trim() === "Question 1 of 6", "Counter reads 'Question 1 of 6'");
+                    assert(counter.textContent.trim() === "Question 1 of 7", "Counter reads 'Question 1 of 7'");
 
                     // 5. Verify dedicated code segment is visible for coding question
                     const codeCard = doc.getElementById('questionCodeCard');
@@ -104,10 +104,34 @@
                     nextBtn.click();
 
                     // Verify Question 2 is now active, explanation hidden
-                    assert(counter.textContent.trim() === "Question 2 of 6", "Counter updated to 'Question 2 of 6'");
+                    assert(counter.textContent.trim() === "Question 2 of 7", "Counter updated to 'Question 2 of 7'");
                     assert(!expBox.classList.contains('visible'), "Explanation box is reset/hidden for Question 2");
                     const q2Btns = doc.querySelectorAll('#optionsContainer .option-btn');
                     assert(!q2Btns[0].classList.contains('wrong-temp') && !q2Btns[0].classList.contains('correct'), "Question 2 options are fresh without red or green");
+
+                    // 9. Jump to Question 6 (User's C++ Question) via pill navigation
+                    const pills = doc.querySelectorAll('#questionNavStrip .q-nav-pill');
+                    assert(pills.length === 7, "7 question pills rendered in nav strip");
+                    pills[5].click(); // Question 6 (index 5)
+
+                    assert(counter.textContent.trim() === "Question 6 of 7", "Counter updated to 'Question 6 of 7'");
+                    const q6Title = doc.getElementById('questionText').textContent.trim();
+                    assert(q6Title.includes("What is the output of the following C++ program?"), "Q6 title has clean question prompt");
+                    assert(!q6Title.includes("#include"), "Q6 title does NOT contain merged code text");
+
+                    const q6CodeCard = doc.getElementById('questionCodeCard');
+                    const q6CodeContent = doc.getElementById('questionCodeContent');
+                    assert(q6CodeCard && q6CodeCard.style.display !== 'none', "Q6 code snippet card is visible");
+                    assert(q6CodeContent && q6CodeContent.textContent.includes("#include <iostream>"), "Q6 code contains #include directive");
+                    assert(q6CodeContent && q6CodeContent.textContent.includes("cout << \"Value: \""), "Q6 code contains cout statement");
+                    assert(q6CodeContent && q6CodeContent.textContent.includes("\n"), "Q6 code is formatted into multiple indented lines");
+
+                    // Test answering Q6: Option B (Value: 15) is correct
+                    const q6OptB = doc.querySelector('#optionsContainer .option-btn[data-key="B"]');
+                    assert(q6OptB !== null, "Q6 Option B exists");
+                    q6OptB.click();
+                    assert(q6OptB.classList.contains('correct'), "Q6 Option B is marked correct (green)");
+                    assert(expBox.classList.contains('visible'), "Q6 Explanation is visible");
 
                     document.getElementById('testOutput').innerHTML = `
                         <h2>E2E Test Results: ${passed} Passed, ${failed} Failed</h2>

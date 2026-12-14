@@ -461,12 +461,7 @@
         }
 
         // Render question text & separate code segment if present
-        const analysis = QuizContent.isExplicit(q.question)
-            ? { prompt: q.question, code: null, subPrompt: null }
-            : parser.extractQuestionAndCode(q.question);
-        const promptText = QuizContent.isExplicit(q.question) ? q.question : (q.prompt || analysis.prompt || q.question);
-        const codeText = QuizContent.isExplicit(q.question) ? null : (q.code !== undefined && q.code !== null ? q.code : analysis.code);
-        const subPromptText = QuizContent.isExplicit(q.question) ? null : (q.subPrompt !== undefined && q.subPrompt !== null ? q.subPrompt : analysis.subPrompt);
+        const { promptText, codeText, subPromptText } = analyzeQuestionContent(q);
 
         QuizContent.render(elements.questionText, `${q.number || qNum}. ${promptText}`);
 
@@ -797,12 +792,7 @@
             const correctOpt = q.options.find(o => o.key === q.correctAnswer);
             const correctText = correctOpt ? correctOpt.text : '';
 
-            const analysis = QuizContent.isExplicit(q.question)
-            ? { prompt: q.question, code: null, subPrompt: null }
-            : parser.extractQuestionAndCode(q.question);
-            const promptText = QuizContent.isExplicit(q.question) ? q.question : (q.prompt || analysis.prompt || q.question);
-            const codeText = QuizContent.isExplicit(q.question) ? null : (q.code !== undefined && q.code !== null ? q.code : analysis.code);
-            const subPromptText = QuizContent.isExplicit(q.question) ? null : (q.subPrompt !== undefined && q.subPrompt !== null ? q.subPrompt : analysis.subPrompt);
+            const { promptText, codeText, subPromptText } = analyzeQuestionContent(q);
 
             let codeSnippetHtml = '';
             if (codeText) {
@@ -1134,6 +1124,17 @@ ET`.replace(/^\((.*)\) Tj$/gm, (_, text) =>
         elements.toast._timer = setTimeout(() => {
             elements.toast.classList.remove('show');
         }, 3800);
+    }
+
+    function analyzeQuestionContent(q) {
+        const explicit = typeof QuizContent !== 'undefined' && QuizContent.isExplicit(q.question);
+        const analysis = explicit
+            ? { prompt: q.question, code: null, subPrompt: null }
+            : parser.extractQuestionAndCode(q.question);
+        const codeText = explicit ? null : ((analysis.code !== null && analysis.code !== undefined) ? analysis.code : (q.code || null));
+        const promptText = explicit ? q.question : ((codeText && analysis.prompt) ? analysis.prompt : (q.prompt || analysis.prompt || q.question));
+        const subPromptText = explicit ? null : ((analysis.subPrompt !== null && analysis.subPrompt !== undefined) ? analysis.subPrompt : (q.subPrompt || null));
+        return { promptText, codeText, subPromptText };
     }
 
     function escapeHtml(str) {

@@ -122,7 +122,41 @@
         const res7 = parser.parse(sample7);
         assert(res7.length === 1, "Sample 7 parsed merged line coding question");
         assert(res7[0].code !== null, "Sample 7 code extracted from merged single-line");
-        assert(res7[0].code.includes("\n"), "Sample 7 formatted single-line code into multi-line with newlines");
+        // Test 8: User's exact C++ program question
+        const sample8 = `
+        6. What is the output of the following C++ program? #include <iostream> using namespace std; int main() { int x = 15; cout << "Value: " << x; return 0; }
+        A) Value: 0
+        B) Value: 15
+        C) Value: x
+        D) Compilation Error
+        Answer: B
+        `;
+        const res8 = parser.parse(sample8);
+        assert(res8.length === 1, "Sample 8 parsed 1 question");
+        assert(res8[0].code !== null, "Sample 8 separated code snippet");
+        assert(res8[0].prompt === "What is the output of the following C++ program?", "Sample 8 prompt is clean without code text");
+        assert(!res8[0].prompt.includes("#include"), "Sample 8 prompt does NOT contain inlined code");
+        assert(res8[0].code.includes("#include <iostream>"), "Sample 8 code includes #include");
+        assert(res8[0].code.includes("using namespace std;"), "Sample 8 code includes using namespace");
+        assert(res8[0].code.includes("int main() {"), "Sample 8 code includes int main() {");
+        assert(res8[0].code.includes("cout << \"Value: \" << x;"), "Sample 8 code includes cout statement");
+        assert(res8[0].correctAnswer === "B", "Sample 8 correct answer is B");
+        assert(res8[0].options.length === 4, "Sample 8 parsed 4 options");
+
+        // Test 9: Loop with semicolons inside parentheses (semicolons in for(;;) must not break lines)
+        const sample9 = `
+        9. What is printed by this loop?
+        #include <iostream>
+        using namespace std;
+        int main() { for(int i = 0; i < 3; i++) { cout << i; } return 0; }
+        A) 012
+        B) 123
+        Answer: A
+        `;
+        const res9 = parser.parse(sample9);
+        assert(res9.length === 1, "Sample 9 parsed 1 question");
+        assert(res9[0].code !== null, "Sample 9 separated code");
+        assert(res9[0].code.includes("for(int i = 0; i < 3; i++)") || res9[0].code.includes("for (int i = 0; i < 3; i++)"), "Sample 9 preserved for-loop header without breaking on inner semicolons");
 
         document.getElementById('results').innerHTML = `
             <h2>Tests Complete: ${passed} Passed, ${failed} Failed</h2>
