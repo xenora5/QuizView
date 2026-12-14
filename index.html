@@ -72,119 +72,146 @@
     <main class="main-content">
 
         <!-- ==================================================================
-             VIEW 1: Upload Screen
+             VIEW 1: Upload Screen (2-Column Workspace Layout)
              ================================================================== -->
         <section id="uploadView" class="view-section active">
-            <div class="welcome-hero">
-                <h1>Turn Any PDF into an Interactive Quiz</h1>
-                <p>Upload exam papers, test banks, or lecture slides. Practice freely with instant explanations, or enter the <strong>Test Zone</strong> for a timed MCQ exam.</p>
-            </div>
-
-            <div class="upload-card">
-                <!-- Mode Switcher: Practice Mode vs Test Zone -->
-                <div class="mode-switcher" role="tablist" aria-label="Quiz Mode">
-                    <button type="button" class="mode-tab-btn active" id="modePracticeBtn" role="tab" aria-selected="true">
-                        <span class="mode-tab-title">Practice Mode</span>
-                        <span class="mode-tab-desc">Instant feedback &amp; hints</span>
-                    </button>
-                    <button type="button" class="mode-tab-btn" id="modeExamBtn" role="tab" aria-selected="false">
-                        <span class="mode-tab-title">⏱️ Test Zone</span>
-                        <span class="mode-tab-desc">Timed / Unlimited MCQ Exam</span>
-                    </button>
-                </div>
-
-                <!-- Test Zone Timer Configuration Panel -->
-                <div class="exam-setup-panel" id="examSetupPanel" hidden>
-                    <div class="exam-setup-header">
-                        <span class="exam-setup-label">Select Exam Timer</span>
-                        <span class="exam-setup-hint">Answers stay hidden until you submit or time expires</span>
+            <div class="home-layout">
+                <!-- Left Column: Hero, Workflow & 2x2 Bento Features -->
+                <div class="home-intro-col">
+                    <div class="welcome-hero">
+                        <span class="hero-eyebrow">100% Client-Side • Zero Uploads Required</span>
+                        <h1>Turn Any PDF into an Interactive Quiz</h1>
+                        <p>Drop exam papers, coding test banks, or lecture slides. Practice freely with instant explanations, or switch to <strong>Test Zone</strong> for a timed MCQ exam.</p>
                     </div>
-                    <div class="timer-presets-row" role="group" aria-label="Exam Timer Presets">
-                        <button type="button" class="timer-preset-btn" data-minutes="0">∞ Unlimited</button>
-                        <button type="button" class="timer-preset-btn" data-minutes="5">5 min</button>
-                        <button type="button" class="timer-preset-btn active" data-minutes="15">15 min</button>
-                        <button type="button" class="timer-preset-btn" data-minutes="30">30 min</button>
-                        <button type="button" class="timer-preset-btn" data-minutes="60">60 min</button>
-                        <label class="custom-timer-wrap" for="customTimerMinutes">
-                            <input type="number" id="customTimerMinutes" class="custom-timer-input" min="1" max="360" placeholder="Custom" aria-label="Custom exam duration in minutes">
-                            <span class="custom-timer-unit">min</span>
-                        </label>
+
+                    <div class="supported-formats-bar" aria-label="Supported PDF formats">
+                        <span class="format-chip">1. / Q1. Numbering</span>
+                        <span class="format-chip">A–F Options</span>
+                        <span class="format-chip">Code Snippets</span>
+                        <span class="format-chip">LaTeX Math</span>
+                        <span class="format-chip">Answer Keys</span>
                     </div>
-                    <div class="exam-loaded-actions" id="examLoadedActions" hidden>
-                        <button type="button" class="btn btn-primary btn-sm" id="startExamLoadedBtn">
-                            Start Test Zone with Current Questions
-                        </button>
+
+                    <!-- Symmetrical 2x2 Bento Grid -->
+                    <div class="features-grid">
+                        <div class="feature-item">
+                            <div class="feature-icon-box">🧠</div>
+                            <div class="feature-copy">
+                                <h4>Smart Extraction</h4>
+                                <p>Detects questions, multi-line code blocks, inline answers, and end-of-PDF answer keys.</p>
+                            </div>
+                        </div>
+                        <div class="feature-item">
+                            <div class="feature-icon-box">🔄</div>
+                            <div class="feature-copy">
+                                <h4>Repeatable Guessing</h4>
+                                <p>Practice Mode flashes wrong choices red briefly so you can keep trying without lockouts.</p>
+                            </div>
+                        </div>
+                        <div class="feature-item">
+                            <div class="feature-icon-box">⏱️</div>
+                            <div class="feature-copy">
+                                <h4>Test Zone Exams</h4>
+                                <p>Pick a custom countdown or Unlimited timer, flag questions, and submit for full grading.</p>
+                            </div>
+                        </div>
+                        <div class="feature-item">
+                            <div class="feature-icon-box">💡</div>
+                            <div class="feature-copy">
+                                <h4>Instant Explanations</h4>
+                                <p>Reveals concise 1–2 line rationales once solved or right after submitting your exam.</p>
+                            </div>
+                        </div>
                     </div>
                 </div>
 
-                <div class="dropzone" id="dropzone">
-                    <div class="drop-icon-wrap">
-                        <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                            <polyline points="14 2 14 8 20 8"></polyline>
-                            <line x1="12" y1="18" x2="12" y2="12"></line>
-                            <line x1="9" y1="15" x2="15" y2="15"></line>
-                        </svg>
+                <!-- Right Column: Interactive Upload & Mode Studio -->
+                <div class="home-workspace-col">
+                    <div class="upload-card">
+                        <!-- Mode Switcher: Practice Mode vs Test Zone -->
+                        <div class="mode-switcher" role="tablist" aria-label="Quiz Mode">
+                            <button type="button" class="mode-tab-btn active" id="modePracticeBtn" role="tab" aria-selected="true">
+                                <span class="mode-tab-title">Practice Mode</span>
+                                <span class="mode-tab-desc">Instant feedback &amp; hints</span>
+                            </button>
+                            <button type="button" class="mode-tab-btn" id="modeExamBtn" role="tab" aria-selected="false">
+                                <span class="mode-tab-title">⏱️ Test Zone</span>
+                                <span class="mode-tab-desc">Timed / Unlimited Exam</span>
+                            </button>
+                        </div>
+
+                        <!-- Test Zone Timer Configuration Panel -->
+                        <div class="exam-setup-panel" id="examSetupPanel" hidden>
+                            <div class="exam-setup-header">
+                                <span class="exam-setup-label">Select Exam Timer</span>
+                                <span class="exam-setup-hint">Answers hidden until submit</span>
+                            </div>
+                            <div class="timer-presets-row" role="group" aria-label="Exam Timer Presets">
+                                <button type="button" class="timer-preset-btn" data-minutes="0">∞ Unlimited</button>
+                                <button type="button" class="timer-preset-btn" data-minutes="5">5 min</button>
+                                <button type="button" class="timer-preset-btn active" data-minutes="15">15 min</button>
+                                <button type="button" class="timer-preset-btn" data-minutes="30">30 min</button>
+                                <button type="button" class="timer-preset-btn" data-minutes="60">60 min</button>
+                                <label class="custom-timer-wrap" for="customTimerMinutes">
+                                    <input type="number" id="customTimerMinutes" class="custom-timer-input" min="1" max="360" placeholder="Custom" aria-label="Custom exam duration in minutes">
+                                    <span class="custom-timer-unit">min</span>
+                                </label>
+                            </div>
+                            <div class="exam-loaded-actions" id="examLoadedActions" hidden>
+                                <button type="button" class="btn btn-primary btn-sm" id="startExamLoadedBtn">
+                                    Start Test Zone with Current Questions
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="dropzone" id="dropzone">
+                            <div class="drop-icon-wrap">
+                                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                    <polyline points="14 2 14 8 20 8"></polyline>
+                                    <line x1="12" y1="18" x2="12" y2="12"></line>
+                                    <line x1="9" y1="15" x2="15" y2="15"></line>
+                                </svg>
+                            </div>
+                            <div class="drop-text">
+                                <h3 id="dropzoneTitle">Drag &amp; drop your PDF file here</h3>
+                                <p id="dropzoneSubtitle">Supports .pdf files with selectable text and standard MCQ formats</p>
+                            </div>
+                            <button type="button" class="btn btn-primary" id="browseBtn">
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                    <polyline points="17 8 12 3 7 8"></polyline>
+                                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                                </svg>
+                                <span id="browseBtnText">Browse PDF File</span>
+                            </button>
+                            <input type="file" id="pdfFileInput" class="file-input" accept=".pdf,application/pdf">
+                        </div>
+
+                        <!-- Extraction Loading Spinner -->
+                        <div class="loading-box" id="loadingBox">
+                            <div class="spinner"></div>
+                            <div class="loading-text" id="loadingText">Processing PDF...</div>
+                        </div>
+
+                        <!-- Quick Test Actions -->
+                        <div class="quick-actions">
+                            <span class="quick-actions-label">No PDF handy? Try instantly:</span>
+                            <div class="quick-actions-buttons">
+                                <button class="btn btn-secondary btn-sm" id="sampleQuizBtn">
+                                    <span>⚡ Try Sample Quiz</span>
+                                </button>
+                                <button class="btn btn-secondary btn-sm" id="downloadSamplePdfBtn" title="Download a generated sample PDF to test real file uploading">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                                        <polyline points="7 10 12 15 17 10"></polyline>
+                                        <line x1="12" y1="15" x2="12" y2="3"></line>
+                                    </svg>
+                                    <span>Download Demo PDF</span>
+                                </button>
+                            </div>
+                        </div>
                     </div>
-                    <div class="drop-text">
-                        <h3 id="dropzoneTitle">Drag &amp; drop your PDF file here</h3>
-                        <p id="dropzoneSubtitle">Supports .pdf files with selectable text and standard MCQ formats</p>
-                    </div>
-                    <button type="button" class="btn btn-primary" id="browseBtn">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="17 8 12 3 7 8"></polyline>
-                            <line x1="12" y1="3" x2="12" y2="15"></line>
-                        </svg>
-                        <span id="browseBtnText">Browse PDF File</span>
-                    </button>
-                    <input type="file" id="pdfFileInput" class="file-input" accept=".pdf,application/pdf">
-                </div>
-
-                <!-- Extraction Loading Spinner -->
-                <div class="loading-box" id="loadingBox">
-                    <div class="spinner"></div>
-                    <div class="loading-text" id="loadingText">Processing PDF...</div>
-                </div>
-
-                <!-- Quick Test Actions -->
-                <div class="quick-actions">
-                    <span class="quick-actions-label">No PDF handy? Test right away:</span>
-                    <button class="btn btn-secondary btn-sm" id="sampleQuizBtn">
-                        <span>⚡ Try Sample Quiz</span>
-                    </button>
-                    <button class="btn btn-secondary btn-sm" id="downloadSamplePdfBtn" title="Download a generated sample PDF to test real file uploading">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                            <polyline points="7 10 12 15 17 10"></polyline>
-                            <line x1="12" y1="15" x2="12" y2="3"></line>
-                        </svg>
-                        <span>Download Demo PDF</span>
-                    </button>
-                </div>
-            </div>
-
-            <!-- Features Highlights -->
-            <div class="features-grid">
-                <div class="feature-item">
-                    <div class="feature-icon">🧠</div>
-                    <h4>Smart Extraction</h4>
-                    <p>Parses question numbering, options (A-D), inline answers, and end-of-file answer keys automatically.</p>
-                </div>
-                <div class="feature-item">
-                    <div class="feature-icon">🔄</div>
-                    <h4>Repeatable Guessing</h4>
-                    <p>Wrong choices flash red temporarily so you can re-attempt freely without getting locked out.</p>
-                </div>
-                <div class="feature-item">
-                    <div class="feature-icon">💡</div>
-                    <h4>Instant Explanations</h4>
-                    <p>Picking the correct choice turns green and immediately reveals a concise 1–2 line explanation.</p>
-                </div>
-                <div class="feature-item">
-                    <div class="feature-icon">🚀</div>
-                    <h4>100% Client-Side</h4>
-                    <p>No backend or server uploads required. Fast, private, responsive, and ready for GitHub Pages.</p>
                 </div>
             </div>
         </section>
