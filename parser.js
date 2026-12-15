@@ -5,25 +5,46 @@
 
 class MCQParser {
     constructor() {
-        // Common regex patterns for question headers (e.g. "1.", "1)", "Q1.", "Question 1:", "(1)")
-        this.questionRegex = /^(?:(?:Question|Que|Q)\s*[-.:#]?\s*(\d+)?|(\d+)\s*[.):\-]|\((\d+)\))\s*(.*)/i;
-        
-        // Option starting indicators e.g. "A.", "A)", "(A)", "[A]", "A -", "A:", "a.", "a)", "*A)", "✓B)"
-        this.optionRegex = /^[*✓•\-\s]*[(\[]?([A-F])[.)\]\-:]\s*(.*)/i;
+        // Explicit question prefixes: "Q1.", "Q. 1", "Question 1:", "Que 2)"
+        this.explicitQuestionRegex = /^(?:Question|Que|Q)\s*[-.:#]?\s*(\d{1,4})\b\s*(.*)/i;
 
-        // Inline multiple options pattern on a single line
-        // e.g. "A) Alpha   B) Beta   C) Gamma   D) Delta" or "(A) Dog (B) Cat"
-        this.inlineOptionDivider = /(?:^|\s{2,}|\t+)[(\[]?([A-F])[.)\]\-:]\s+/gi;
+        // Numbered question headers: "1. ...", "1) ...", "1: ...", "(1) ...", "1 - ..."
+        // Avoids matching decimals ("1.5"), ranges ("1-2"), or hyphenated words ("1-based", "2-D").
+        this.numberedQuestionRegex = /^(?:(\d{1,4})(?:\.(?!\d)|\)|:)\s*(.*)|(\d{1,4})\s+[-–—]\s+(.*)|\((\d{1,4})\)\s*(.*))/;
 
-        // Answer indicators e.g. "Answer: B", "Ans: (C)", "Key: D", "Correct Option: A", "Ans. B"
-        this.answerRegex = /(?:(?:Correct\s*)?(?:Ans(?:wer)?|Option|Choice|Key)|Solution)\s*(?:is|should\s+be)?\s*[:=\-–—.]?\s*\(?([A-F])\)?/i;
-        this.answerIsRegex = /(?:Option|Choice)\s*\(?([A-F])\)?\s*(?:is\s+(?:the\s+)?correct)/i;
+        // Option starting indicators: "(A) ...", "[A] ...", "A) ...", "A. ...", "A: ...", "A - ...", "*B) ..."
+        // Requires whitespace after '.', '-', ':' to avoid false positives on "e.g.", "b-tree", "C:\path", "a.m.".
+        this.optionParenRegex = /^[*✓•\-\s]*[\(\[]([A-F])[\)\]]\s*(.*)/i;
+        this.optionDelimRegex = /^[*✓•\-\s]*([A-F])(?:[.)]\s+(.*)|[.)]\s*$|\s*[-–:]\s+(.*))/i;
 
-        // Explanation indicators e.g. "Explanation: ...", "Exp: ...", "Rationale: ..."
-        this.explanationRegex = /^(?:Explanation|Exp|Rationale|Solution|Reason|Note)\s*[:=\-–—.]?\s*(.*)/i;
+        // Answer indicators with strict word-boundary after option letter
+        this.answerLineRegex = /^[*✓•\s]*(?:(?:Correct\s*)?(?:Ans(?:wer)?|Option|Choice|Key)|Solution)\s*(?:is|should\s+be)?\s*[:=\-–—.]\s*[\(\[]?([A-F])[\)\]]?(?=$|[\s.,;!?])/i;
+        this.answerInlineRegex = /(?:^|[\s.;,])(?:(?:Correct\s*)?(?:Ans(?:wer)?|Option|Choice|Key)|Solution)\s*(?:is|should\s+be)?\s*[:=\-–—]\s*[\(\[]?([A-F])[\)\]]?(?=$|[\s.,;!?])/i;
+        this.answerIsRegex = /^(?:The\s+)?(?:Correct\s+)?(?:Ans(?:wer)?|Option|Choice)\s+(?:is|should\s+be)\s+[\(\[]?([A-F])[\)\]]?(?=$|[\s.,;!?])/i;
+        this.optionIsCorrectRegex = /(?:Option|Choice)\s*[\(\[]?([A-F])[\)\]]?\s+is\s+(?:the\s+)?correct\b/i;
 
-        // Header / footer noise filter patterns (page numbers, headers)
-        this.noiseRegex = /^(?:page\s+\d+(?:\s+of\s+\d+)?|\d+\s*\/\s*\d+|copyright.*|all rights reserved.*)$/i;
+        // Explanation indicators (require explicit delimiter to avoid stealing prose like "Note that...")
+        this.explanationRegex = /^(?:Explanation|Exp|Rationale|Solution|Reason|Note)\s*[:=\-–—]\s*(.*)/i;
+        this.explanationDotRegex = /^(?:Explanation|Exp|Rationale)\s*[.]\s+(.*)/i;
+
+        // Header / footer noise filter patterns (page numbers, copyright footers)
+        this.noiseRegex = /^(?:page\s+\d+(?:\s+of\s+\d+)?|\d+\s*(?:\/|\|)\s*\d+|\d+\s*\|\s*page|[-–—]\s*\d+\s*[-–—]|copyright\b.*|all rights reserved\b.*)$/i;
+    }
+
+    /**
+     * Normalizes common PDF extraction artifacts (ligatures, non-breaking spaces, zero-width chars).
+     */
+    normalizeText(text) {
+        return text
+            .replace(/\r\n/g, '\n')
+            .replace(/\r/g, '\n')
+            .replace(/[\u00A0\u2007\u202F]/g, ' ')
+            .replace(/[\u200B-\u200D\uFEFF]/g, '')
+            .replace(/\uFB00/g, 'ff')
+            .replace(/\uFB01/g, 'fi')
+            .replace(/\uFB02/g, 'fl')
+            .replace(/\uFB03/g, 'ffi')
+            .replace(/\uFB04/g, 'ffl');
     }
 
     /**
@@ -34,16 +55,14 @@ class MCQParser {
     parse(fullText) {
         if (!fullText || typeof fullText !== 'string') return [];
 
-        // Normalize line breaks & tabs
-        const normalized = fullText
-            .replace(/\r\n/g, '\n')
-            .replace(/\r/g, '\n')
-            .replace(/\u00A0/g, ' '); // Non-breaking space
+        const normalized = this.normalizeText(fullText);
 
-        // Step 1: Check for an Answer Key section at the end/beginning
-        const answerKeyMap = this.extractAnswerKeySection(normalized);
+        // Step 1: Extract Answer Key / Solutions section at the end (if present)
+        const keySection = this.extractAnswerKeySection(normalized);
+        const answerKeyMap = keySection.answers;
+        const explanationKeyMap = keySection.explanations;
 
-        // Step 2: Line by line state machine extraction
+        // Step 2: Line-by-line context-aware state machine
         const lines = normalized.split('\n');
         const rawQuestions = [];
         let currentQuestion = null;
@@ -52,12 +71,15 @@ class MCQParser {
         let fenced = false;
 
         for (let i = 0; i < lines.length; i++) {
-            let line = lines[i].trim();
+            const rawLine = lines[i];
+            const line = rawLine.trim();
+
             // Fenced code is opaque to question/answer detection, including A) and 1. lines.
             if (currentQuestion && (fenced || line.startsWith('```'))) {
-                const value = lines[i];
+                const value = rawLine;
                 if (currentSection === 'option' && currentOptionKey) {
-                    currentQuestion.options.find(o => o.key === currentOptionKey).text += '\n' + value;
+                    const opt = currentQuestion.options.find(o => o.key === currentOptionKey);
+                    if (opt) opt.text += '\n' + value;
                 } else if (currentSection === 'explanation') {
                     currentQuestion.explanation += '\n' + value;
                 } else {
@@ -66,73 +88,84 @@ class MCQParser {
                 if (line.startsWith('```')) fenced = !fenced;
                 continue;
             }
+
             if (!line || this.noiseRegex.test(line)) continue;
 
-            // Check if this line marks the start of the Answer Key section
-            if (this.isAnswerKeyHeader(line)) {
-                // If we reach the Answer Key section, wrap up current question
+            // Stop body parsing if we hit the standalone Answer Key / Solutions section at the end
+            if (keySection.startLineIndex !== -1 && i >= keySection.startLineIndex) {
                 if (currentQuestion) {
-                    this.finalizeQuestion(currentQuestion);
                     rawQuestions.push(currentQuestion);
                     currentQuestion = null;
                 }
-                break; // Answer key has already been extracted or will be handled
+                break;
+            }
+            if (this.isAnswerKeyHeader(line) && rawQuestions.length > 0) {
+                if (currentQuestion) {
+                    rawQuestions.push(currentQuestion);
+                    currentQuestion = null;
+                }
+                break;
             }
 
-            // Check if line is an Explanation line
-            const expMatch = line.match(this.explanationRegex);
-            if (expMatch && currentQuestion) {
+            // Check if line starts an Explanation
+            const expMatch = line.match(this.explanationRegex) || line.match(this.explanationDotRegex);
+            if (expMatch && currentQuestion && (currentQuestion.options.length >= 2 || currentQuestion.correctAnswer)) {
                 currentSection = 'explanation';
-                currentQuestion.explanation = expMatch[1].trim();
+                currentQuestion.explanation = (expMatch[1] || '').trim();
                 fenced = currentQuestion.explanation.startsWith('```');
                 continue;
             }
 
-            // Check if line is an inline Answer line (e.g. "Answer: B" or "Ans: (C)")
-            const ansMatch = line.match(this.answerRegex) || line.match(this.answerIsRegex);
+            // Check if line is a standalone Answer line (e.g. "Answer: B", "Ans: (C)", "Option B is correct")
+            const ansMatch = this.matchAnswerLine(line, currentQuestion);
             if (ansMatch && currentQuestion) {
-                currentQuestion.correctAnswer = ansMatch[1].toUpperCase();
-                // If there's text after answer, it might be an explanation
-                const afterAns = line.replace(this.answerRegex, '').replace(this.answerIsRegex, '').trim();
-                if (afterAns && afterAns.length > 5 && !currentQuestion.explanation) {
-                    currentQuestion.explanation = afterAns.replace(/^[;,\-–—]\s*/, '');
+                currentQuestion.correctAnswer = ansMatch.letter;
+                if (ansMatch.trailingExplanation && !currentQuestion.explanation) {
+                    currentQuestion.explanation = ansMatch.trailingExplanation;
                 }
                 continue;
             }
 
-            // Check if line starts a NEW question
-            const qMatch = line.match(this.questionRegex);
-            // Verify it's a real question header (and not an option like A. or B.)
-            const isOptionStart = this.optionRegex.test(line);
+            // Check if line starts a NEW question (using context-aware boundary checks)
+            const qHeader = this.matchQuestionHeader(line);
+            const optCandidate = this.matchOptionLine(line);
 
-            if (qMatch && !isOptionStart) {
-                const qNum = parseInt(qMatch[1] || qMatch[2] || qMatch[3], 10);
-                let qBody = qMatch[4] ? qMatch[4].trim() : '';
-                // Strip leading delimiters like ". ", ": ", "- "
-                qBody = qBody.replace(/^[.:\-–—)]\s*/, '').trim();
-
-                // Close previous question if exists
+            if (qHeader && !optCandidate && this.isValidQuestionBoundary(qHeader, currentQuestion, currentSection, rawQuestions)) {
                 if (currentQuestion) {
-                    this.finalizeQuestion(currentQuestion);
                     rawQuestions.push(currentQuestion);
                 }
 
                 currentQuestion = {
-                    number: qNum || (rawQuestions.length + 1),
-                    question: qBody,
+                    number: qHeader.number || (rawQuestions.length + 1),
+                    question: qHeader.body,
                     options: [],
                     correctAnswer: null,
                     explanation: ''
                 };
                 currentSection = 'question';
                 currentOptionKey = null;
+
+                // Handle single-line "1. What is X? A) Foo B) Bar C) Baz"
+                const inlineFromQuestion = this.splitPromptAndInlineOptions(currentQuestion.question);
+                if (inlineFromQuestion) {
+                    currentQuestion.question = inlineFromQuestion.prompt;
+                    inlineFromQuestion.options.forEach(opt => {
+                        this.addOptionToQuestion(currentQuestion, opt.key, opt.text);
+                        if (opt.isMarkedCorrect) currentQuestion.correctAnswer = opt.key;
+                        currentOptionKey = opt.key;
+                    });
+                    if (inlineFromQuestion.answer) {
+                        currentQuestion.correctAnswer = inlineFromQuestion.answer;
+                    }
+                    currentSection = 'option';
+                }
                 continue;
             }
 
-            // If we are inside a question, check for options
+            // If we are inside a question, check for options or section continuation
             if (currentQuestion) {
                 // Check if line contains multiple options side-by-side
-                const inlineMatches = this.parseInlineOptions(line);
+                const inlineMatches = this.parseInlineOptions(line, currentQuestion);
                 if (inlineMatches && inlineMatches.length >= 2) {
                     currentSection = 'option';
                     inlineMatches.forEach(opt => {
@@ -140,29 +173,23 @@ class MCQParser {
                         if (opt.isMarkedCorrect) {
                             currentQuestion.correctAnswer = opt.key;
                         }
+                        currentOptionKey = opt.key;
                     });
                     continue;
                 }
 
-                // Check for single option start (e.g., "A) London")
-                const optMatch = line.match(this.optionRegex);
-                if (optMatch) {
+                // Check for single option start (e.g., "A) London", "(B) Paris")
+                if (optCandidate && this.isValidOptionCandidate(optCandidate, currentQuestion, currentSection)) {
                     currentSection = 'option';
-                    const optKey = optMatch[1].toUpperCase();
-                    let optText = optMatch[2].trim();
+                    const optKey = optCandidate.key;
+                    let optText = optCandidate.text;
+                    let isMarkedCorrect = optCandidate.isMarkedCorrect;
 
-                    // Check if option line contains answer marker (e.g. "A) Paris [Correct]" or "*A) Paris")
-                    let isMarkedCorrect = false;
-                    if (optText.includes('[x]') || optText.includes('(correct)') || line.trim().startsWith('*') || line.includes('✓')) {
-                        isMarkedCorrect = true;
-                        optText = optText.replace(/\[x\]|\(correct\)|✓/gi, '').trim();
-                    }
-
-                    // Also check if Answer: X is at the end of option line
-                    const inlineAns = optText.match(this.answerRegex);
+                    // Check if "Answer: X" is appended to the option line
+                    const inlineAns = optText.match(this.answerInlineRegex) || optText.match(this.optionIsCorrectRegex);
                     if (inlineAns) {
                         currentQuestion.correctAnswer = inlineAns[1].toUpperCase();
-                        optText = optText.replace(this.answerRegex, '').trim();
+                        optText = optText.replace(this.answerInlineRegex, '').replace(this.optionIsCorrectRegex, '').trim();
                     }
 
                     this.addOptionToQuestion(currentQuestion, optKey, optText);
@@ -174,70 +201,265 @@ class MCQParser {
                     continue;
                 }
 
-                // If not an option start, it could be a continuation of current section
+                // Continuation of current section
                 if (currentSection === 'explanation') {
-                    currentQuestion.explanation += (currentQuestion.explanation ? '\n' : '') + lines[i];
+                    currentQuestion.explanation += (currentQuestion.explanation ? '\n' : '') + rawLine;
                 } else if (currentSection === 'option' && currentOptionKey) {
-                    // Check if line holds an inline answer before treating as option continuation
-                    const inlineAns = line.match(this.answerRegex) || line.match(this.answerIsRegex);
+                    const inlineAns = this.matchAnswerLine(line, currentQuestion);
                     if (inlineAns) {
-                        currentQuestion.correctAnswer = inlineAns[1].toUpperCase();
+                        currentQuestion.correctAnswer = inlineAns.letter;
+                        if (inlineAns.trailingExplanation && !currentQuestion.explanation) {
+                            currentQuestion.explanation = inlineAns.trailingExplanation;
+                        }
                     } else {
-                        // Append to current option
                         const opt = currentQuestion.options.find(o => o.key === currentOptionKey);
                         if (opt) {
-                            opt.text += '\n' + lines[i];
+                            opt.text += (opt.text ? '\n' : '') + rawLine;
                         }
                     }
                 } else if (currentSection === 'question') {
-                    // Continuation of question text (preserve line breaks for code)
-                    currentQuestion.question += (currentQuestion.question ? '\n' : '') + lines[i];
+                    currentQuestion.question += (currentQuestion.question ? '\n' : '') + rawLine;
                 }
             }
         }
 
-        // Finalize last question
         if (currentQuestion) {
-            this.finalizeQuestion(currentQuestion);
             rawQuestions.push(currentQuestion);
         }
 
-        // Apply external Answer Key map if individual questions lacked answers
+        // Step 3: Apply external Answer Key & Explanations map, then finalize every question
         rawQuestions.forEach((q, idx) => {
             const keyNum = q.number || (idx + 1);
             if (!q.correctAnswer && answerKeyMap[keyNum]) {
                 q.correctAnswer = answerKeyMap[keyNum];
             }
+            if (!q.explanation && explanationKeyMap[keyNum]) {
+                q.explanation = explanationKeyMap[keyNum];
+            }
+            this.finalizeQuestion(q);
         });
 
-        // Filter and sanitize valid MCQs (must have at least 2 options and a non-empty question)
         return this.cleanAndValidateMCQs(rawQuestions);
     }
 
     /**
-     * Parse a line that contains multiple options side by side
-     * e.g. "A) Hydrogen   B) Helium   C) Oxygen   D) Nitrogen"
+     * Attempts to match a question header line.
      */
-    parseInlineOptions(line) {
-        const regex = /(?:^|\s{2,}|\t+)[(\[]?([A-F])[.)\]\-:]\s+(.*?)(?=(?:\s{2,}|\t+)[(\[]?[A-F][.)\]\-:]|$)/gi;
-        const matches = [];
-        let match;
-
-        while ((match = regex.exec(line)) !== null) {
-            let key = match[1].toUpperCase();
-            let text = match[2].trim();
-            let isMarkedCorrect = false;
-
-            if (text.includes('[x]') || text.includes('(correct)')) {
-                isMarkedCorrect = true;
-                text = text.replace(/\[x\]|\(correct\)|✓/gi, '').trim();
-            }
-
-            matches.push({ key, text, isMarkedCorrect });
+    matchQuestionHeader(line) {
+        let match = line.match(this.explicitQuestionRegex);
+        if (match) {
+            let body = (match[2] || '').replace(/^[.:\-–—)]\s*/, '').trim();
+            return {
+                explicit: true,
+                number: parseInt(match[1], 10),
+                body
+            };
         }
 
-        // Only return if we found at least 2 options
-        return matches.length >= 2 ? matches : null;
+        match = line.match(this.numberedQuestionRegex);
+        if (match) {
+            const num = parseInt(match[1] || match[3] || match[5], 10);
+            let body = (match[2] !== undefined ? match[2] : (match[4] !== undefined ? match[4] : match[6])) || '';
+            body = body.replace(/^[.:\-–—)]\s*/, '').trim();
+            if (!Number.isNaN(num) && num >= 1 && num <= 2000) {
+                return {
+                    explicit: false,
+                    number: num,
+                    body
+                };
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Context-aware guard preventing numbered sub-statements (e.g. "1. Statement I")
+     * inside a question or explanation from falsely splitting the question.
+     */
+    isValidQuestionBoundary(qHeader, currentQuestion, currentSection, rawQuestions) {
+        if (!currentQuestion) return true;
+        if (qHeader.explicit) return true;
+
+        // If current question hasn't collected at least 2 options yet:
+        if (currentQuestion.options.length < 2) {
+            // Sub-statement list inside a question (e.g. Q5 asks "Consider: 1. ... 2. ...")
+            if (qHeader.number === 1 && currentQuestion.number > 1) return false;
+            if (qHeader.number <= currentQuestion.number && currentQuestion.options.length === 0) return false;
+            if (currentQuestion.question.trim().endsWith(':') && currentQuestion.options.length === 0) return false;
+            // Inside code-like prompts, numbered labels shouldn't split unless sequential
+            if (currentQuestion.options.length === 0 && qHeader.number !== currentQuestion.number + 1) {
+                return false;
+            }
+        }
+
+        // Inside an explanation, numbered steps like "1. First..." should not restart Q1
+        if (currentSection === 'explanation' && qHeader.number <= currentQuestion.number) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * Matches a single option line cleanly.
+     */
+    matchOptionLine(line) {
+        let match = line.match(this.optionParenRegex);
+        let key = null;
+        let text = '';
+
+        if (match) {
+            key = match[1].toUpperCase();
+            text = (match[2] || '').trim();
+        } else {
+            match = line.match(this.optionDelimRegex);
+            if (match) {
+                key = match[1].toUpperCase();
+                text = (match[2] !== undefined ? match[2] : (match[3] !== undefined ? match[3] : '')).trim();
+            }
+        }
+
+        if (!key) return null;
+
+        let isMarkedCorrect = false;
+        const trimmedLine = line.trim();
+        if (text.includes('[x]') || text.includes('(correct)') || text.includes('[correct]') || trimmedLine.startsWith('*') || trimmedLine.includes('✓')) {
+            isMarkedCorrect = true;
+            text = text.replace(/\[x\]|\(correct\)|\[correct\]|✓/gi, '').trim();
+        }
+
+        return { key, text, isMarkedCorrect };
+    }
+
+    /**
+     * Prevents prose lines starting with "C. Elegans" or "D. Knuth" from being
+     * misidentified as Option C/D before Option A has even appeared.
+     */
+    isValidOptionCandidate(candidate, currentQuestion, currentSection) {
+        if (currentQuestion.options.length === 0) {
+            return candidate.key === 'A';
+        }
+        // Inside an explanation, don't start new options unless A..F already existed
+        if (currentSection === 'explanation') {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Matches an answer line safely without triggering on prose like "Key difference" or "Option below".
+     */
+    matchAnswerLine(line, currentQuestion) {
+        if (!line) return null;
+        const m = line.match(this.answerLineRegex) || line.match(this.answerIsRegex) || line.match(this.optionIsCorrectRegex);
+        if (!m) return null;
+
+        // If no options exist yet, require an explicit delimiter like "Answer: B" (not "Option A is correct" in prompt)
+        if (currentQuestion && currentQuestion.options.length === 0 && !this.answerLineRegex.test(line)) {
+            return null;
+        }
+
+        const letter = m[1].toUpperCase();
+        const leftover = line
+            .replace(this.answerLineRegex, '')
+            .replace(this.answerIsRegex, '')
+            .replace(this.optionIsCorrectRegex, '')
+            .replace(/^[;,\-–—:.\s]+/, '')
+            .trim();
+
+        return {
+            letter,
+            trailingExplanation: leftover.length > 5 ? leftover : ''
+        };
+    }
+
+    /**
+     * Splits a single-line question + inline options (e.g. "1. Capital of France? A) London B) Berlin C) Paris D) Madrid")
+     */
+    splitPromptAndInlineOptions(qBody) {
+        if (!qBody || qBody.includes('\n')) return null;
+
+        // Find where "A)" or "(A)" or "a." begins followed by later "B)" or "(B)"
+        const firstOptMatch = qBody.match(/\s+([(\[]?A[.)\]]\s+.*)$/i);
+        if (!firstOptMatch) return null;
+
+        const promptPart = qBody.slice(0, firstOptMatch.index).trim();
+        let restPart = firstOptMatch[1].trim();
+        if (promptPart.length < 4) return null;
+
+        let answer = null;
+        const ansMatch = restPart.match(this.answerInlineRegex);
+        if (ansMatch) {
+            answer = ansMatch[1].toUpperCase();
+            restPart = restPart.replace(this.answerInlineRegex, '').trim();
+        }
+
+        const options = this.parseInlineOptions(restPart, { options: [] });
+        if (options && options.length >= 2) {
+            return { prompt: promptPart, options, answer };
+        }
+        return null;
+    }
+
+    /**
+     * Parse a line that contains multiple options side by side.
+     * Supports both wide spacing ("A) Gold   B) Oxygen") and sequential single-space ("(A) 1 (B) 2 (C) 3 (D) 4").
+     */
+    parseInlineOptions(line, currentQuestion) {
+        if (!line) return null;
+
+        // 1. Wide-gap / tab-separated inline options
+        const wideRegex = /(?:^|\s{2,}|\t+)[(\[]?([A-F])[.)\]\-:]\s+(.*?)(?=(?:\s{2,}|\t+)[(\[]?[A-F][.)\]\-:]\s+|$)/gi;
+        const wideMatches = this.extractMatchesFromInlineRegex(wideRegex, line);
+        if (wideMatches.length >= 2 && this.arePlausibleInlineOptions(wideMatches, currentQuestion)) {
+            return wideMatches;
+        }
+
+        // 2. Single-space sequential options (e.g. "A) 10 B) 20 C) 30 D) 40" or "(A) Yes (B) No")
+        const trimmed = line.trim();
+        if (/^[(\[]?[A-F][.)\]]\s+/i.test(trimmed)) {
+            const seqRegex = /(?:^|\s+)[(\[]?([A-F])[.)\]]\s+(.*?)(?=\s+[(\[]?[A-F][.)\]]\s+|$)/gi;
+            const seqMatches = this.extractMatchesFromInlineRegex(seqRegex, trimmed);
+            if (seqMatches.length >= 2 && this.areSequentialOptions(seqMatches)) {
+                return seqMatches;
+            }
+        }
+
+        return null;
+    }
+
+    extractMatchesFromInlineRegex(regex, text) {
+        const matches = [];
+        let match;
+        while ((match = regex.exec(text)) !== null) {
+            const key = match[1].toUpperCase();
+            let optText = match[2].trim();
+            let isMarkedCorrect = false;
+
+            if (optText.includes('[x]') || optText.includes('(correct)') || optText.includes('[correct]')) {
+                isMarkedCorrect = true;
+                optText = optText.replace(/\[x\]|\(correct\)|\[correct\]|✓/gi, '').trim();
+            }
+
+            matches.push({ key, text: optText, isMarkedCorrect });
+        }
+        return matches;
+    }
+
+    arePlausibleInlineOptions(matches, currentQuestion) {
+        if (currentQuestion && currentQuestion.options.length === 0) {
+            return matches[0].key === 'A';
+        }
+        return true;
+    }
+
+    areSequentialOptions(matches) {
+        for (let i = 1; i < matches.length; i++) {
+            const prevCode = matches[i - 1].key.charCodeAt(0);
+            const currCode = matches[i].key.charCodeAt(0);
+            if (currCode !== prevCode + 1) return false;
+        }
+        return true;
     }
 
     /**
@@ -253,34 +475,80 @@ class MCQParser {
     }
 
     /**
-     * Checks if line signals the start of an Answer Key section
+     * Checks if line signals the start of an Answer Key / Solutions section
      */
     isAnswerKeyHeader(line) {
-        return /^(?:Answer\s*Key|Answers|Solutions|Answer\s*Sheet)\b/i.test(line);
+        return /^[-=*#\s]*(?:Answer\s*Key|Answer\s*Sheet|Answers(?:\s*(?:Key|Section))?|Solutions(?:\s*(?:Key|Section))?)\s*(?:[:\-–—.]\s*(?:\d|$)|$)/i.test(line.trim());
     }
 
     /**
-     * Extracts an answer key block from text
-     * Handles formats like:
-     * "Answer Key: 1. A, 2. C, 3. D" or "1: A\n2: B" or "1 - A  2 - C"
+     * Extracts answers and optional explanations from an Answer Key / Solutions section.
+     * Supports:
+     * - "Answer Key: 1. A, 2. C, 3. D"
+     * - "1: A\n2: B" or "1 A  2 B"
+     * - "1. (B) Because CSS stands for Cascading Style Sheets."
      */
     extractAnswerKeySection(text) {
-        const map = {};
-        const keyIndex = text.search(/(?:Answer\s*Key|Answers|Solutions)\b/i);
-        if (keyIndex === -1) return map;
+        const answers = {};
+        const explanations = {};
+        const lines = text.split('\n');
 
-        const keyText = text.slice(keyIndex);
-        const pairRegex = /(?:Q(?:uestion)?\.?\s*)?(\d+)\s*[:.\-–—)]\s*\(?([A-F])\)?/gi;
+        let startLineIndex = -1;
+        for (let i = lines.length - 1; i >= 0; i--) {
+            if (this.isAnswerKeyHeader(lines[i])) {
+                startLineIndex = i;
+                break;
+            }
+        }
+
+        if (startLineIndex === -1) {
+            return { startLineIndex: -1, answers, explanations };
+        }
+
+        const keyText = lines.slice(startLineIndex).join('\n');
+
+        // 1. Standard paired key format: "1. A", "Q2: (B)", "3 - C"
+        const pairRegex = /(?:Q(?:uestion)?\.?\s*)?(\d{1,4})\s*[:.\-–—)]\s*[\(\[]?([A-F])[\)\]]?(?=$|[\s.,;])/gim;
         let match;
-
         while ((match = pairRegex.exec(keyText)) !== null) {
             const num = parseInt(match[1], 10);
             const ans = match[2].toUpperCase();
-            if (num && ans) {
-                map[num] = ans;
+            if (num && ans && !answers[num]) {
+                answers[num] = ans;
             }
         }
-        return map;
+
+        // 2. Tabular format without delimiters: "1 A   2 B   3 C"
+        if (Object.keys(answers).length === 0) {
+            const spacePairRegex = /(?:^|\s)(\d{1,4})\s+[\(\[]?([A-F])[\)\]]?(?=$|\s|,|;)/gim;
+            while ((match = spacePairRegex.exec(keyText)) !== null) {
+                const num = parseInt(match[1], 10);
+                const ans = match[2].toUpperCase();
+                if (num && ans && !answers[num]) {
+                    answers[num] = ans;
+                }
+            }
+        }
+
+        // 3. Detailed Solutions lines: "1. (B) Explanation text..."
+        const keyLines = lines.slice(startLineIndex + 1);
+        let currentSolNum = null;
+        for (let j = 0; j < keyLines.length; j++) {
+            const kLine = keyLines[j].trim();
+            if (!kLine) continue;
+            const solMatch = kLine.match(/^(?:Q(?:uestion)?\.?\s*)?(\d{1,4})\s*[:.\-–—)]\s*[\(\[]?([A-F])[\)\]]?(?:\s*[-–—:.]?\s+(.*))?$/i);
+            if (solMatch) {
+                currentSolNum = parseInt(solMatch[1], 10);
+                answers[currentSolNum] = solMatch[2].toUpperCase();
+                if (solMatch[3] && solMatch[3].trim().length > 4) {
+                    explanations[currentSolNum] = solMatch[3].trim();
+                }
+            } else if (currentSolNum && explanations[currentSolNum]) {
+                explanations[currentSolNum] += ' ' + kLine;
+            }
+        }
+
+        return { startLineIndex, answers, explanations };
     }
 
     /**
@@ -306,14 +574,22 @@ class MCQParser {
         // Sort options A, B, C, D...
         q.options.sort((a, b) => a.key.localeCompare(b.key));
 
-        // Clean option texts
+        // Clean option texts (collapse wrapped prose lines unless fenced code)
         q.options.forEach(opt => {
-            opt.text = opt.text.trim();
+            if (opt.text.includes('```')) {
+                opt.text = opt.text.trim();
+            } else {
+                opt.text = opt.text.replace(/[ \t]*\n[ \t]*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+            }
         });
 
-        // Ensure explanation is cleaned
+        // Clean explanation
         if (q.explanation) {
-            q.explanation = q.explanation.trim();
+            if (q.explanation.includes('```')) {
+                q.explanation = q.explanation.trim();
+            } else {
+                q.explanation = q.explanation.replace(/[ \t]*\n[ \t]*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+            }
         }
 
         // If no explanation is found, generate an intuitive default explanation

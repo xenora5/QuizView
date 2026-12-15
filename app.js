@@ -449,46 +449,21 @@
         const pdf = await loadingTask.promise;
         const totalPages = pdf.numPages;
 
-        let accumulatedText = '';
+        const pagesLines = [];
 
         for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
             showLoading(true, `Extracting text from page ${pageNum} of ${totalPages}...`);
             const page = await pdf.getPage(pageNum);
+            const viewport = page.getViewport({ scale: 1 });
             const textContent = await page.getTextContent({ normalizeWhitespace: true });
-            
-            // Layout-aware reconstruction:
-            // Group text items by their vertical position (Y coordinate)
-            const items = textContent.items;
-            if (items.length > 0) {
-                // Sort by Y descending (top to bottom), then X ascending (left to right)
-                items.sort((a, b) => {
-                    const yDiff = b.transform[5] - a.transform[5];
-                    if (Math.abs(yDiff) > 3) {
-                        return yDiff;
-                    }
-                    return a.transform[4] - b.transform[4];
-                });
-
-                let lastY = null;
-                let pageStr = '';
-
-                for (let i = 0; i < items.length; i++) {
-                    const item = items[i];
-                    const currentY = item.transform[5];
-
-                    if (lastY !== null && Math.abs(currentY - lastY) > 5) {
-                        pageStr += '\n';
-                    } else if (lastY !== null) {
-                        pageStr += ' ';
-                    }
-
-                    pageStr += item.str;
-                    lastY = currentY;
-                }
-
-                accumulatedText += pageStr + '\n\n';
+            const pageLines = reconstructPdfPageLines(textContent.items, viewport.width);
+            if (pageLines.length > 0) {
+                pagesLines.push(pageLines);
             }
         }
+
+        const cleanedPages = stripRepeatingHeadersFooters(pagesLines);
+        const accumulatedText = cleanedPages.map(lines => lines.join('\n')).join('\n\n');
 
         rawPdfText = accumulatedText;
         showLoading(true, 'Detecting and structuring MCQs...');
@@ -512,6 +487,205 @@
         }
 
         startQuizWithQuestions(extractedQuestions, selectedModeOnUpload);
+    }
+
+    /**
+     * Reconstructs reading-order text lines from PDF.js text items.
+     * Uses transitive Y clustering, gap-aware intra-word vs column spacing,
+     * and automatic 2-column detection.
+     */
+    function reconstructPdfPageLines(rawItems, pageWidth) {
+        if (!rawItems || rawItems.length === 0) return [];
+
+        const tokens = [];
+        for (let i = 0; i < rawItems.length; i++) {
+            const item = rawItems[i];
+            if (!item || typeof item.str !== 'string') continue;
+            const text = item.str;
+            if (text.length === 0) continue;
+
+            const tr = item.transform || [10, 0, 0, 10, 0, 0];
+            const fontSize = Math.max(6, Math.hypot(tr[0], tr[1]) || item.height || 10);
+            const x = tr[4];
+            const y = tr[5];
+            const width = (typeof item.width === 'number' && item.width >= 0) ? item.width : (text.length * fontSize * 0.5);
+
+            tokens.push({ str: text, x, y, width, fontSize });
+        }
+
+        if (tokens.length === 0) return [];
+
+        const splitX = detectTwoColumnSplit(tokens, pageWidth);
+        if (splitX !== null) {
+            const leftTokens = tokens.filter(t => (t.x + t.width * 0.5) < splitX);
+            const rightTokens = tokens.filter(t => (t.x + t.width * 0.5) >= splitX);
+            return [
+                ...clusterTokensIntoLines(leftTokens),
+                '',
+                ...clusterTokensIntoLines(rightTokens)
+            ];
+        }
+
+        return clusterTokensIntoLines(tokens);
+    }
+
+    function clusterTokensIntoLines(tokens) {
+        if (!tokens || tokens.length === 0) return [];
+
+        // Stable top-to-bottom sort purely by Y first (transitive)
+        const sorted = tokens.slice().sort((a, b) => b.y - a.y || a.x - b.x);
+        const rows = [];
+
+        for (let i = 0; i < sorted.length; i++) {
+            const tok = sorted[i];
+            const tol = Math.max(3, tok.fontSize * 0.45);
+            const lastRow = rows[rows.length - 1];
+
+            if (lastRow && Math.abs(tok.y - lastRow.y) <= tol) {
+                lastRow.items.push(tok);
+                lastRow.y = (lastRow.y * (lastRow.items.length - 1) + tok.y) / lastRow.items.length;
+                lastRow.fontSize = Math.max(lastRow.fontSize, tok.fontSize);
+            } else {
+                rows.push({ y: tok.y, fontSize: tok.fontSize, items: [tok] });
+            }
+        }
+
+        const lines = [];
+        for (let r = 0; r < rows.length; r++) {
+            const row = rows[r];
+            row.items.sort((a, b) => a.x - b.x);
+            const lineText = joinRowTokens(row.items).trimEnd();
+            if (!lineText.trim()) continue;
+
+            if (r > 0) {
+                const prevRow = rows[r - 1];
+                const yGap = prevRow.y - row.y;
+                if (yGap > Math.max(row.fontSize, prevRow.fontSize) * 1.85) {
+                    lines.push('');
+                }
+            }
+            lines.push(lineText);
+        }
+
+        return lines;
+    }
+
+    function joinRowTokens(items) {
+        if (!items || items.length === 0) return '';
+        let out = items[0].str;
+        let prevEnd = items[0].x + items[0].width;
+        let prevFs = items[0].fontSize;
+
+        for (let i = 1; i < items.length; i++) {
+            const curr = items[i];
+            const fs = Math.max(prevFs, curr.fontSize, 8);
+            const gap = curr.x - prevEnd;
+
+            if (out.endsWith(' ') || curr.str.startsWith(' ')) {
+                if (gap > fs * 1.3 && !out.endsWith('   ')) {
+                    out += '  ' + curr.str;
+                } else {
+                    out += curr.str;
+                }
+            } else if (gap > fs * 1.25) {
+                // Wide horizontal gap (e.g. side-by-side options "A) Foo   B) Bar")
+                out += '   ' + curr.str;
+            } else if (gap > fs * 0.14) {
+                out += ' ' + curr.str;
+            } else {
+                // Same word/token split across PDF glyphs (e.g. "1" + ".", "A" + ")", "prin" + "tf")
+                out += curr.str;
+            }
+
+            prevEnd = Math.max(prevEnd, curr.x + curr.width);
+            prevFs = curr.fontSize;
+        }
+        return out;
+    }
+
+    function detectTwoColumnSplit(tokens, pageWidth) {
+        if (!pageWidth || pageWidth < 360 || tokens.length < 20) return null;
+
+        const midX = pageWidth * 0.5;
+        const gutterMin = pageWidth * 0.42;
+        const gutterMax = pageWidth * 0.58;
+
+        // Find if any tokens span solidly across the middle gutter
+        let crossingCount = 0;
+        let leftRows = new Set();
+        let rightRows = new Set();
+
+        for (let i = 0; i < tokens.length; i++) {
+            const t = tokens[i];
+            if (!t.str.trim()) continue;
+            const startX = t.x;
+            const endX = t.x + t.width;
+
+            if (startX < gutterMin && endX > gutterMax) {
+                crossingCount++;
+            } else {
+                const rowBucket = Math.round(t.y / 8);
+                if (endX <= midX + 8) leftRows.add(rowBucket);
+                else if (startX >= midX - 8) rightRows.add(rowBucket);
+            }
+        }
+
+        if (crossingCount > 2) return null;
+
+        let sharedRows = 0;
+        leftRows.forEach(r => {
+            if (rightRows.has(r)) sharedRows++;
+        });
+
+        // Require substantial dual-column text blocks rather than a single 2-option row
+        if (leftRows.size >= 8 && rightRows.size >= 8 && sharedRows >= 6) {
+            return midX;
+        }
+        return null;
+    }
+
+    function stripRepeatingHeadersFooters(pagesLines) {
+        if (!pagesLines || pagesLines.length < 3) return pagesLines;
+
+        const totalPages = pagesLines.length;
+        const topCounts = {};
+        const bottomCounts = {};
+
+        pagesLines.forEach(lines => {
+            const nonEmpty = lines.map(l => l.trim()).filter(Boolean);
+            if (nonEmpty.length < 3) return;
+            const first = nonEmpty[0];
+            const last = nonEmpty[nonEmpty.length - 1];
+            if (first.length < 90 && !/^(?:Q?\d+[.)]|A[.)])/i.test(first)) {
+                topCounts[first] = (topCounts[first] || 0) + 1;
+            }
+            if (last.length < 90 && !/^(?:Q?\d+[.)]|[A-F][.)]|Ans)/i.test(last)) {
+                bottomCounts[last] = (bottomCounts[last] || 0) + 1;
+            }
+        });
+
+        const threshold = Math.max(3, Math.ceil(totalPages * 0.5));
+        const repeatedTop = new Set(Object.keys(topCounts).filter(k => topCounts[k] >= threshold));
+        const repeatedBottom = new Set(Object.keys(bottomCounts).filter(k => bottomCounts[k] >= threshold));
+
+        if (repeatedTop.size === 0 && repeatedBottom.size === 0) return pagesLines;
+
+        return pagesLines.map(lines => {
+            const filtered = lines.slice();
+            const firstIdx = filtered.findIndex(l => l.trim() !== '');
+            if (firstIdx !== -1 && repeatedTop.has(filtered[firstIdx].trim())) {
+                filtered[firstIdx] = '';
+            }
+            for (let i = filtered.length - 1; i >= 0; i--) {
+                if (filtered[i].trim() !== '') {
+                    if (repeatedBottom.has(filtered[i].trim())) {
+                        filtered[i] = '';
+                    }
+                    break;
+                }
+            }
+            return filtered;
+        });
     }
 
     function showLoading(show, text = 'Processing...') {

@@ -158,6 +158,108 @@
         assert(res9[0].code !== null, "Sample 9 separated code");
         assert(res9[0].code.includes("for(int i = 0; i < 3; i++)") || res9[0].code.includes("for (int i = 0; i < 3; i++)"), "Sample 9 preserved for-loop header without breaking on inner semicolons");
 
+        // Test 10: Numbered sub-statements inside a question must NOT split the question
+        const sample10 = `
+        5. Consider the following statements about TCP:
+        1. TCP is connection-oriented.
+        2. TCP guarantees in-order delivery.
+        A) 1 only
+        B) 2 only
+        C) Both 1 and 2
+        D) Neither 1 nor 2
+        Answer: C
+        `;
+        const res10 = parser.parse(sample10);
+        assert(res10.length === 1, "Sample 10 kept numbered sub-statements inside Q5 (1 question total)");
+        assert(res10[0].options.length === 4, "Sample 10 kept all 4 options");
+        assert(res10[0].question.includes("1. TCP is connection-oriented.") && res10[0].question.includes("2. TCP guarantees"), "Sample 10 preserved sub-statements in question body");
+
+        // Test 11: Prose traps (b-tree, e.g., D. Knuth, 1-based) must NOT create bogus options or split questions
+        const sample11 = `
+        1. Which data structure uses
+        b-tree indexing and
+        1-based offsets,
+        e.g. for databases?
+        Note that this is commonly discussed by
+        D. Knuth in his books.
+        A) B-Tree
+        B) Hash Table
+        C) Stack
+        D) Queue
+        Answer: A
+        `;
+        const res11 = parser.parse(sample11);
+        assert(res11.length === 1, "Sample 11 did not split on '1-based'");
+        assert(res11[0].options.length === 4, "Sample 11 has exactly 4 options (did not create fake Option B/D/E)");
+        assert(res11[0].options[0].text === "B-Tree", "Sample 11 Option A is B-Tree");
+        assert(res11[0].question.includes("b-tree") && res11[0].question.includes("e.g.") && res11[0].question.includes("D. Knuth"), "Sample 11 preserved prose intact");
+
+        // Test 12: Prose containing 'Key difference', 'Option below', 'Solution for', 'Answer depends'
+        const sample12 = `
+        2. What is the
+        key difference between HTTP and HTTPS?
+        Answer depends on encryption.
+        Pick the best
+        option below for TLS.
+        A) Encryption
+        B) Speed only
+        C) Port number only
+        D) None
+        Answer: A
+        `;
+        const res12 = parser.parse(sample12);
+        assert(res12.length === 1, "Sample 12 parsed 1 question");
+        assert(res12[0].question.includes("key difference") && res12[0].question.includes("Answer depends") && res12[0].question.includes("option below"), "Sample 12 did not delete lines with 'key d', 'Answer d', 'option b'");
+        assert(res12[0].correctAnswer === "A", "Sample 12 kept true Answer: A");
+
+        // Test 13: Single-line question + single-space sequential options
+        const sample13 = `
+        3. Which planet is closest to the Sun? A) Venus B) Mercury C) Mars D) Earth Answer: B
+        `;
+        const res13 = parser.parse(sample13);
+        assert(res13.length === 1, "Sample 13 parsed single-line question+options");
+        assert(res13[0].prompt === "Which planet is closest to the Sun?", "Sample 13 extracted clean prompt");
+        assert(res13[0].options.length === 4 && res13[0].options[1].text === "Mercury", "Sample 13 parsed all 4 sequential options");
+        assert(res13[0].correctAnswer === "B", "Sample 13 extracted inline Answer: B");
+
+        // Test 14: Question mentioning "Answers may vary" + trailing Solutions section with explanations
+        const sample14 = `
+        1. Which statement is true when
+        answers may vary across compilers?
+        A) Undefined behavior
+        B) Always zero
+        C) Always crashes
+        D) Syntax error
+
+        2. What is 2 + 2?
+        A) 3
+        B) 4
+        C) 5
+        D) 6
+
+        Solutions:
+        1. (A) Uninitialized reads invoke undefined behavior in C/C++.
+        2. (B) Basic arithmetic yields 4.
+        `;
+        const res14 = parser.parse(sample14);
+        assert(res14.length === 2, "Sample 14 did not stop at 'answers may vary' inside Q1");
+        assert(res14[0].correctAnswer === "A" && res14[1].correctAnswer === "B", "Sample 14 matched answers from Solutions section");
+        assert(res14[0].explanation.includes("undefined behavior"), "Sample 14 extracted Q1 explanation from Solutions section");
+        assert(res14[1].explanation.includes("Basic arithmetic"), "Sample 14 extracted Q2 explanation from Solutions section");
+
+        // Test 15: PDF ligatures and wrapped option lines
+        const sample15 = `
+        1. What is the ﬁrst step in ﬂow control?
+        A) Check the
+        buﬀer size
+        B) Ignore packets
+        Answer: A
+        `;
+        const res15 = parser.parse(sample15);
+        assert(res15.length === 1, "Sample 15 parsed 1 question");
+        assert(res15[0].question.includes("first") && res15[0].question.includes("flow"), "Sample 15 normalized PDF ligatures");
+        assert(res15[0].options[0].text === "Check the buffer size", "Sample 15 unwrapped multiline option and normalized ff ligature");
+
         document.getElementById('results').innerHTML = `
             <h2>Tests Complete: ${passed} Passed, ${failed} Failed</h2>
             <pre>${logs.join('\n')}</pre>
