@@ -680,13 +680,14 @@ class MCQParser {
                 const subPromptLines = lines.slice(lastCodeIdx + 1).map(l => l.trim()).filter(Boolean);
 
                 const prompt = promptLines.join(' ').trim();
-                const code = this.formatCodeSnippet(codeLines.join('\n').trimEnd());
+                const rawCodeBlock = codeLines.join('\n').trimEnd();
                 const subPrompt = subPromptLines.length > 0 ? subPromptLines.join(' ').trim() : null;
 
-                if (code.length > 0) {
+                // Validate that the detected block genuinely contains code syntax (not wrapped English prose)
+                if (rawCodeBlock.length > 0 && this.isGenuineCodeBlock(rawCodeBlock)) {
                     return {
                         prompt: prompt || 'What is the output of the following code?',
-                        code: code,
+                        code: this.formatCodeSnippet(rawCodeBlock),
                         subPrompt: subPrompt
                     };
                 }
@@ -747,34 +748,70 @@ class MCQParser {
     }
 
     /**
-     * Checks if a single line resembles programming code
+     * Checks if a single line genuinely resembles programming code (and not wrapped English prose
+     * starting with words like "for.", "if ", "from ", "return ", "protected ", "short ", etc.).
      */
     isCodeLine(line) {
         if (!line) return false;
         const trimmed = line.trim();
 
-        // Common code line endings (semicolon, braces, or Python block colon)
-        if (/[;{}]$/.test(trimmed)) return true;
+        // Preprocessor directives
+        if (/^#(?:include|define|ifdef|ifndef|endif|pragma)\b/.test(trimmed)) return true;
 
-        // Keywords at line start or statements
-        if (/^(?:#include|#define|#pragma|import|from|using\s+namespace|def|class|struct|interface|enum|public|private|protected|static|void|int|float|double|char|bool|long|short|unsigned|const|let|var|auto|return|typedef|elif|except|finally)\b/.test(trimmed)) return true;
+        // Opening or closing braces
+        if (/[{}]$/.test(trimmed) || /^[{}()\[\];]+$/.test(trimmed)) return true;
 
-        // Control flow & loops
-        if (/^(?:for|while|if|else\s+if|else|switch|case|catch|try|do)\b/.test(trimmed)) return true;
+        // Statement ending with semicolon AND containing code syntax (assignment, call, brackets, or C keyword)
+        if (/;$/.test(trimmed) && (
+            /[=()<>\[\]]|->|::|<<|>>|\+\+|--/.test(trimmed) ||
+            /^(?:using\s+namespace|return|break|continue|int|float|double|char|bool|void|long|short|unsigned|const|let|var|auto|typedef)\b/.test(trimmed)
+        )) {
+            return true;
+        }
 
-        // Standard I/O or methods
-        if (/(?:cout\s*<<|cin\s*>>|printf\s*\(|scanf\s*\(|System\.out\.|console\.log|print\s*\(|\.append\(|\.push\()/.test(trimmed)) return true;
+        // Control flow with parentheses or Python block colon (never bare "for." or "if the")
+        if (/^(?:for|while|if|else\s+if|switch|catch)\s*\(/.test(trimmed)) return true;
+        if (/^(?:for\s+.+|while\s+.+|if\s+.+|elif\s+.+|else|try|except.*|finally|def\s+\w+\s*\(.*\)|class\s+\w+.*):\s*(?:#.*)?$/.test(trimmed)) return true;
+        if (/^(?:else|try|do)\s*\{/.test(trimmed)) return true;
 
-        // Code syntax operators
+        // Function / class / method declarations
+        if (/^(?:public|private|protected|static|async|virtual|inline)?\s*(?:class|struct|interface|enum|def|function)\s+\w+\s*[\({:]/.test(trimmed)) return true;
+        if (/^(?:int|void|float|double|char|bool|long|short|unsigned|String|auto)\s+\w+\s*(?:\(|=|\[|;)/.test(trimmed)) return true;
+        if (/^(?:const|let|var)\s+[a-zA-Z_$]\w*\s*=/.test(trimmed)) return true;
+
+        // Explicit import syntax (Python / Java / JS)
+        if (/^from\s+[a-zA-Z_][\w.]*\s+import\b/.test(trimmed)) return true;
+        if (/^import\s+(?:[\w.*{}, ]+\s+from\s+['"]|[a-zA-Z_][\w.]*(?:\s+as\s+\w+)?\s*[;,]?$)/.test(trimmed)) return true;
+
+        // Standard I/O or method calls
+        if (/(?:cout\s*<<|cin\s*>>|printf\s*\(|scanf\s*\(|System\.out\.|console\.log\s*\(|print\s*\(|[a-zA-Z_$]\w*\.[a-zA-Z_$]\w*\()/.test(trimmed)) return true;
+
+        // Code syntax operators (require non-prose syntax like ->, ::, <<, >>, ++, --, ==, !=, +=, &&, ||)
         if (/(?:->|::|<<|>>|\+\+|--|==|!=|\+=|-=|\*=|\/=|&&|\|\|)/.test(trimmed)) return true;
 
         // Variable assignment at start of line (e.g. x = [1, 2, 3] or count = 0)
         if (/^[a-zA-Z_]\w*(?:\[[^\]]*\])?\s*=\s*(?:[\[\(\{'"]|\d+|True|False|None|null|true|false|[a-zA-Z_]\w*(?:\s*[+\-*/%]\s*|\s*\(|$))/.test(trimmed)) return true;
 
-        // Single closing or opening braces/parentheses
-        if (/^[{}()\[\];,]+$/.test(trimmed)) return true;
-
         return false;
+    }
+
+    /**
+     * Validates a candidate multi-line code block to ensure it actually contains code
+     * rather than a single wrapped prose line.
+     */
+    isGenuineCodeBlock(block) {
+        if (!block) return false;
+        const lines = block.split('\n').map(l => l.trim()).filter(Boolean);
+        if (lines.length === 0) return false;
+
+        if (this.hasCodeIndicators(block)) return true;
+
+        // Allow multi-line Python / pseudocode or assignment blocks
+        return lines.some(l =>
+            /^(?:#include|#define|def\s+\w+\s*\(|class\s+\w+.*:|from\s+\S+\s+import\b|for\s+.+:|while\s+.+:|if\s+.+:|print\s*\(|console\.log\s*\(|System\.out\.)/.test(l) ||
+            /^[a-zA-Z_]\w*(?:\[[^\]]*\])?\s*=\s*(?:[\[\(\{'"]|\d+|True|False|None|null|true|false)/.test(l) ||
+            /[{}]/.test(l)
+        );
     }
 
     /**

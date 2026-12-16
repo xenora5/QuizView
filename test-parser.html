@@ -260,6 +260,52 @@
         assert(res15[0].question.includes("first") && res15[0].question.includes("flow"), "Sample 15 normalized PDF ligatures");
         assert(res15[0].options[0].text === "Check the buffer size", "Sample 15 unwrapped multiline option and normalized ff ligature");
 
+        // Test 16: Exact screenshot regression - wrapped prose line starting with "for."
+        const sample16 = `
+        17. A VMM keeps full control by running the guest kernel at a lower privilege level than it was designed
+        for. Which technique is this?
+        A) Privilege deprivileging (Trap-and-emulate)
+        B) Memory ballooning
+        C) Live migration
+        D) Paravirtualized I/O
+        Answer: A
+        `;
+        const res16 = parser.parse(sample16);
+        assert(res16.length === 1, "Sample 16 parsed VMM question");
+        assert(res16[0].code === null, "Sample 16 did NOT misclassify 'for. Which technique is this?' as a code snippet");
+        assert(res16[0].prompt === "A VMM keeps full control by running the guest kernel at a lower privilege level than it was designed for. Which technique is this?", "Sample 16 unwrapped prose question cleanly");
+
+        // Test 17: Other wrapped English lines starting with C/Python keywords (if, from, return, protected, short, double)
+        const sample17 = `
+        18. When a page fault occurs, the OS reads the page
+        from disk into memory
+        if a free frame is available, and then
+        return to user mode in
+        protected mode using
+        double buffering for
+        short term scheduling.
+        A) True
+        B) False
+        Answer: A
+        `;
+        const res17 = parser.parse(sample17);
+        assert(res17.length === 1, "Sample 17 parsed OS prose question");
+        assert(res17[0].code === null, "Sample 17 did NOT misclassify prose lines starting with from/if/return/protected/double/short as code");
+
+        // Test 18: Python multi-line code without braces/semicolons MUST still be detected as code
+        const sample18 = `
+        19. What is the output of this Python function?
+        def greet(name):
+            return "Hi " + name
+        print(greet("Ada"))
+        A) Hi Ada
+        B) Ada
+        Answer: A
+        `;
+        const res18 = parser.parse(sample18);
+        assert(res18.length === 1, "Sample 18 parsed Python question");
+        assert(res18[0].code !== null && res18[0].code.includes("def greet(name):"), "Sample 18 detected Python code block");
+
         document.getElementById('results').innerHTML = `
             <h2>Tests Complete: ${passed} Passed, ${failed} Failed</h2>
             <pre>${logs.join('\n')}</pre>
