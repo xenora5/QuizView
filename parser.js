@@ -24,11 +24,11 @@ class MCQParser {
         this.optionIsCorrectRegex = /(?:Option|Choice)\s*[\(\[]?([A-F])[\)\]]?\s+is\s+(?:the\s+)?correct\b/i;
 
         // Explanation indicators (require explicit delimiter to avoid stealing prose like "Note that...")
-        this.explanationRegex = /^(?:Explanation|Exp|Rationale|Solution|Reason|Note)\s*[:=\-–—]\s*(.*)/i;
-        this.explanationDotRegex = /^(?:Explanation|Exp|Rationale)\s*[.]\s+(.*)/i;
+        this.explanationRegex = /^(?:Explanation|Exp|Rationale|Solution|Reason|Note|Why|Justification|Hint|Takeaway|Feedback)\s*[:=\-–—]\s*(.*)/i;
+        this.explanationDotRegex = /^(?:Explanation|Exp|Rationale|Why)\s*[.]\s+(.*)/i;
 
-        // Header / footer noise filter patterns (page numbers, copyright footers)
-        this.noiseRegex = /^(?:page\s+\d+(?:\s+of\s+\d+)?|\d+\s*(?:\/|\|)\s*\d+|\d+\s*\|\s*page|[-–—]\s*\d+\s*[-–—]|copyright\b.*|all rights reserved\b.*)$/i;
+        // Header / footer noise filter patterns (page numbers, repeating doc footers, copyright/source footers)
+        this.noiseRegex = /^(?:page\s+\d+(?:\s+of\s+\d+)?|(?!Q(?:uestion)?\s*\d+|\d+[.)]|[A-F][.)]\s)(?!.*[?:]$).{1,80}(?:·|\||—|–|\b(?:unit|chapter|module|practice|mcq|quiz|test|exam|section)\b).*\bpage\s+\d+(?:\s+of\s+\d+)?|\d+\s*(?:\/|\|)\s*\d+|\d+\s*\|\s*page|[-–—]\s*\d+\s*[-–—]|copyright\b.*|all rights reserved\b.*|source\s*:\s*uploaded file\b.*)$/i;
     }
 
     /**
@@ -533,15 +533,30 @@ class MCQParser {
         // 3. Detailed Solutions lines: "1. (B) Explanation text..."
         const keyLines = lines.slice(startLineIndex + 1);
         let currentSolNum = null;
+        const pairCountRegex = /(?:Q(?:uestion)?\.?\s*)?(\d{1,4})\s*[:.\-–—)]\s*[\(\[]?([A-F])[\)\]]?(?=$|[\s.,;])/gi;
         for (let j = 0; j < keyLines.length; j++) {
             const kLine = keyLines[j].trim();
             if (!kLine) continue;
+            if (/^Source\s*:/i.test(kLine)) {
+                currentSolNum = null;
+                continue;
+            }
+            const multiPairs = [...kLine.matchAll(pairCountRegex)];
+            if (multiPairs.length > 1) {
+                multiPairs.forEach(m => {
+                    const num = parseInt(m[1], 10);
+                    if (!answers[num]) answers[num] = m[2].toUpperCase();
+                });
+                currentSolNum = null;
+                continue;
+            }
             const solMatch = kLine.match(/^(?:Q(?:uestion)?\.?\s*)?(\d{1,4})\s*[:.\-–—)]\s*[\(\[]?([A-F])[\)\]]?(?:\s*[-–—:.]?\s+(.*))?$/i);
             if (solMatch) {
                 currentSolNum = parseInt(solMatch[1], 10);
                 answers[currentSolNum] = solMatch[2].toUpperCase();
-                if (solMatch[3] && solMatch[3].trim().length > 4) {
-                    explanations[currentSolNum] = solMatch[3].trim();
+                const trailing = solMatch[3] ? solMatch[3].trim() : '';
+                if (trailing.length > 4 && !/^Source\s*:/i.test(trailing)) {
+                    explanations[currentSolNum] = trailing;
                 }
             } else if (currentSolNum && explanations[currentSolNum]) {
                 explanations[currentSolNum] += ' ' + kLine;

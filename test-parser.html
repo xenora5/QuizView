@@ -306,6 +306,83 @@
         assert(res18.length === 1, "Sample 18 parsed Python question");
         assert(res18[0].code !== null && res18[0].code.includes("def greet(name):"), "Sample 18 detected Python code block");
 
+        // Test 19: "Why:" prefix extracted as explanation, NOT glued into Option D
+        const sample19 = `
+        QUESTION 1
+        In Design Thinking, which mode is primarily about understanding people?
+        A) Ideate
+        B) Empathy
+        C) Prototype
+        D) Test
+        Answer: B
+        Why: Empathy focuses on understanding people's real experiences and needs so a solution can respond to them.
+        `;
+        const res19 = parser.parse(sample19);
+        assert(res19.length === 1, "Sample 19 parsed 1 question");
+        assert(res19[0].options[3] && res19[0].options[3].text === "Test", "Sample 19 Option D does NOT include Why explanation");
+        assert(res19[0].explanation && res19[0].explanation.startsWith("Empathy focuses"), "Sample 19 extracted Why: line into explanation");
+
+        // Test 20: Footer lines like "INT335 · Unit 2 MCQ Practice Page 1" stripped without polluting Option D
+        const sample20 = `
+        QUESTION 4
+        Which action helps teams stay objective when evaluating ideas?
+        A) Selecting the idea proposed by the loudest voice
+        B) Judging solutions against clear user-centered criteria
+        C) Rejecting unusual ideas immediately
+        D) Avoiding user testing altogether
+        INT335 · Unit 2 MCQ Practice Page 1
+
+        QUESTION 5
+        Which option best supports ideation sessions?
+        A) Criticizing every suggestion immediately
+        B) Deferring judgment to encourage creative volume
+        C) Picking the very first concept
+        D) Working silently without sharing
+        INT335 · Unit 2 MCQ Practice Page 2
+        `;
+        const res20 = parser.parse(sample20);
+        assert(res20.length === 2, "Sample 20 parsed both questions across page boundary");
+        assert(res20[0].options[3] && res20[0].options[3].text === "Avoiding user testing altogether", "Sample 20 stripped INT335 Page 1 footer from Option D");
+
+        // Test 21: Multi-pair Answer Key lines (Q1: B Q2: A ... + Source line) do NOT pollute explanations
+        const sample21 = `
+        QUESTION 1
+        First question text?
+        A) One
+        B) Two
+        C) Three
+        D) Four
+
+        QUESTION 2
+        Second question text?
+        A) Alpha
+        B) Beta
+        C) Gamma
+        D) Delta
+
+        QUESTION 3
+        Third question text?
+        A) Red
+        B) Blue
+        C) Green
+        D) Yellow
+
+        ANSWER KEY
+        Q1: B Q2: A Q3: D
+        Source: Uploaded file, Unit 2 Practice.
+        `;
+        const res21 = parser.parse(sample21);
+        assert(res21.length === 3, "Sample 21 parsed all 3 questions with trailing multi-pair ANSWER KEY");
+        assert(res21[0].correctAnswer === 'B' && res21[1].correctAnswer === 'A' && res21[2].correctAnswer === 'D', "Sample 21 matched B, A, D answers");
+        assert(
+            res21[0].explanation && !res21[0].explanation.includes('Q2:') && res21[0].explanation.startsWith('Option B'),
+            "Sample 21 did NOT treat Q2:/Q3: pairs as explanation for Q1"
+        );
+        assert(
+            res21[2].explanation && !res21[2].explanation.includes('Source:') && res21[2].explanation.startsWith('Option D'),
+            "Sample 21 did NOT include Source metadata in explanation"
+        );
+
         document.getElementById('results').innerHTML = `
             <h2>Tests Complete: ${passed} Passed, ${failed} Failed</h2>
             <pre>${logs.join('\n')}</pre>

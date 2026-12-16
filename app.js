@@ -650,17 +650,21 @@
         const totalPages = pagesLines.length;
         const topCounts = {};
         const bottomCounts = {};
+        const normalizeHeaderFooter = s => s.replace(/\b\d+\b/g, '#');
+        const contentGuardRegex = /^(?:Question\s+\d+\b|Q?\d+\s*[:.)]|[A-F][.)]\s|Ans)/i;
 
         pagesLines.forEach(lines => {
             const nonEmpty = lines.map(l => l.trim()).filter(Boolean);
             if (nonEmpty.length < 3) return;
             const first = nonEmpty[0];
             const last = nonEmpty[nonEmpty.length - 1];
-            if (first.length < 90 && !/^(?:Q?\d+[.)]|A[.)])/i.test(first)) {
-                topCounts[first] = (topCounts[first] || 0) + 1;
+            if (first.length < 90 && !contentGuardRegex.test(first)) {
+                const key = normalizeHeaderFooter(first);
+                topCounts[key] = (topCounts[key] || 0) + 1;
             }
-            if (last.length < 90 && !/^(?:Q?\d+[.)]|[A-F][.)]|Ans)/i.test(last)) {
-                bottomCounts[last] = (bottomCounts[last] || 0) + 1;
+            if (last.length < 90 && !contentGuardRegex.test(last)) {
+                const key = normalizeHeaderFooter(last);
+                bottomCounts[key] = (bottomCounts[key] || 0) + 1;
             }
         });
 
@@ -673,12 +677,16 @@
         return pagesLines.map(lines => {
             const filtered = lines.slice();
             const firstIdx = filtered.findIndex(l => l.trim() !== '');
-            if (firstIdx !== -1 && repeatedTop.has(filtered[firstIdx].trim())) {
-                filtered[firstIdx] = '';
+            if (firstIdx !== -1) {
+                const firstTrim = filtered[firstIdx].trim();
+                if (!contentGuardRegex.test(firstTrim) && repeatedTop.has(normalizeHeaderFooter(firstTrim))) {
+                    filtered[firstIdx] = '';
+                }
             }
             for (let i = filtered.length - 1; i >= 0; i--) {
                 if (filtered[i].trim() !== '') {
-                    if (repeatedBottom.has(filtered[i].trim())) {
+                    const lastTrim = filtered[i].trim();
+                    if (!contentGuardRegex.test(lastTrim) && repeatedBottom.has(normalizeHeaderFooter(lastTrim))) {
                         filtered[i] = '';
                     }
                     break;
