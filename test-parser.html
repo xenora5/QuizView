@@ -383,6 +383,142 @@
             "Sample 21 did NOT include Source metadata in explanation"
         );
 
+        // Test 22: Code inside options (SQL & nested Python) preserves newlines & indentation
+        const sample22 = [
+            'Q.13 Given a SQL table employees, which query returns high-paying depts?',
+            'A) SELECT dept_name FROM employees',
+            '  WHERE AVG(salary) > 60000 GROUP BY dept_name;',
+            'B) SELECT dept_name FROM employees',
+            '  GROUP BY dept_name HAVING AVG(salary) > 60000;',
+            '',
+            'Q.28 Which Python function reverses a list in-place?',
+            'a) def rev(a):',
+            '    return a[::-1]',
+            'b) def rev(a):',
+            '    l, r = 0, len(a) - 1',
+            '    while l < r:',
+            '        a[l], a[r] = a[r], a[l]',
+            '        l += 1; r -= 1',
+            'Answer: b'
+        ].join('\n');
+        const res22 = parser.parse(sample22);
+        assert(res22.length === 2, "Sample 22 parsed both code-in-option questions");
+        assert(res22[0].options[1].text.includes('\n  GROUP BY dept_name'), "Sample 22 SQL option preserves newline & indentation");
+        assert(
+            res22[1].options[1].text.includes('    while l < r:\n        a[l], a[r] = a[r], a[l]'),
+            "Sample 22 Python option preserves 4-space and 8-space nested indentation"
+        );
+
+        // Test 23: Python nested code & C++ inline brace initializers preserve formatting
+        const sample23 = [
+            '3. What is the time complexity of the following code?',
+            'for i in range(n):',
+            '    for j in range(i, n):',
+            '        pass',
+            '(A) O(n)',
+            '(B) O(n^2)',
+            'Answer: B',
+            '',
+            '9) What does the following C++ program print?',
+            '```cpp',
+            '#include <iostream>',
+            'struct Node_Item { int val; };',
+            'int main() {',
+            '    Node_Item item{12};',
+            '    int a[] = {1, 2, 3, 4};',
+            '    std::cout << item.val;',
+            '}',
+            '```',
+            'A. 0',
+            'B. 12',
+            'Answer: B'
+        ].join('\n');
+        const res23 = parser.parse(sample23);
+        assert(res23.length === 2, "Sample 23 parsed Python and C++ questions");
+        assert(
+            res23[0].code && res23[0].code.includes('for i in range(n):\n    for j in range(i, n):\n        pass'),
+            "Sample 23 preserved nested 4/8-space Python indentation"
+        );
+        assert(
+            res23[1].code && res23[1].code.includes('Node_Item item{12};') && res23[1].code.includes('int a[] = {1, 2, 3, 4};'),
+            "Sample 23 kept inline C++ brace initializers on single lines"
+        );
+
+        // Test 24: Format F5 trailing '*' & Format F6 multi-line "Ans: <full option text>"
+        const sample24 = `
+        14) Using Charles's Law ($V_1 / T_1 = V_2 / T_2$), what is the new volume?
+        (A) 2.7 L
+        (B) 5.0 L
+        (C) 6.0 L *
+        (D) 8.0 L
+
+        16. Choose the grammatically correct sentence:
+        a) Walking through the garden at dusk, the fragrance caught the travelers.
+        b) Neither the senior architect nor the junior engineers was willing to sign off.
+        c) Although the committee debated for six hours, each of the representatives were hesitant.
+        d) Having reviewed every financial audit report from the past five fiscal quarters, the chief accountant recommended a revision.
+        Ans: Having reviewed every financial audit report from the past five
+        fiscal quarters, the chief accountant recommended a revision.
+        Explanation: Option (d) correctly pairs the participial phrase.
+        `;
+        const res24 = parser.parse(sample24);
+        assert(res24.length === 2, "Sample 24 parsed F5 trailing-* and F6 full-text-Ans questions");
+        assert(res24[0].correctAnswer === 'C' && res24[0].options[2].text === '6.0 L', "Sample 24 detected trailing * as C and stripped * cleanly");
+        assert(res24[1].correctAnswer === 'D' && res24[1].options[3].text.startsWith('Having reviewed'), "Sample 24 matched wrapped Ans: <text> to Option D without polluting D");
+
+        // Test 25: Combined Answer Key + "Q4. Answer: c. Explanation: ..." Solutions + concatenated second section
+        const sample25 = `
+        1. First calc Q?
+        A) 1
+        B) 2
+        C) 3
+        D) 4
+        4) Python sum Q?
+        a) 10
+        b) 16
+        c) 20
+        d) 30
+
+        Answer Key
+        Compact Key: 1-B
+
+        Solutions
+        Q4. Answer: c. Explanation: Squaring 2 and 4 gives 20.
+
+        TEST NOTES
+        1. Question-Shape Coverage
+
+        Question 1: Capital of Australia?
+        A. Sydney
+        B. Melbourne
+        C. Canberra
+        D. Perth
+        Solutions
+        Q1. Answer: C. Explanation: Canberra has been the capital since 1913.
+        `;
+        const res25 = parser.parse(sample25);
+        assert(res25.length === 3, "Sample 25 parsed both sections across Answer Key + Solutions");
+        assert(res25[0].correctAnswer === 'B', "Sample 25 Q1 matched B from Compact Key before Solutions");
+        assert(res25[1].correctAnswer === 'C' && res25[1].explanation.startsWith('Squaring 2 and 4') && !res25[1].explanation.includes('TEST NOTES'), "Sample 25 Q4 extracted answer c and explanation without swallowing TEST NOTES");
+        assert(res25[2].correctAnswer === 'C' && res25[2].explanation.includes('1913'), "Sample 25 second quiz parsed independently with its own Solutions");
+
+        // Test 26: Fenced code question WITH LaTeX $n$ in prompt extracts code card cleanly
+        const sample26 = [
+            '36. What is the worst-case time complexity of the following C++ function in terms of $n$?',
+            '```cpp',
+            'int count_steps(int n) {',
+            '    return n;',
+            '}',
+            '```',
+            '[A] $O(n)$',
+            '[B] $O(1)$',
+            'Answer: A'
+        ].join('\n');
+        const res26 = parser.parse(sample26);
+        assert(res26.length === 1, "Sample 26 parsed math+fenced-code question");
+        assert(res26[0].code && res26[0].code.includes('return n;') && res26[0].codeLang === 'cpp', "Sample 26 extracted cpp code block despite $n$ in prompt");
+        assert(res26[0].prompt.includes('$n$'), "Sample 26 preserved $n$ math in prompt");
+
         document.getElementById('results').innerHTML = `
             <h2>Tests Complete: ${passed} Passed, ${failed} Failed</h2>
             <pre>${logs.join('\n')}</pre>

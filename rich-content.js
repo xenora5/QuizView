@@ -21,7 +21,8 @@
 
     function inline(target, text) {
         // Code is tokenized before math, so dollars/backslashes in code stay literal.
-        const tokens = /(`+)([^`\n]*?)\1|(?<!\\)(\$\$)([\s\S]+?)\3|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$])\$(?!\s)([^$\n]*?\S)\$(?!\d)/g;
+        // Guard against currency amounts like "$120 is..." falsely pairing with a later "$x$".
+        const tokens = /(`+)([^`\n]*?)\1|(?<!\\)(\$\$)([\s\S]+?)\3|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|(?<![\\$])\$(?!\s)(?!\d+(?:[.,]\d+)?\s+(?![\\+\-*/=<>^_{}|()\[\]])[A-Za-z]{2,}\b)([^$\n]*?\S)\$(?!\d)/g;
         let cursor = 0;
         for (const match of text.matchAll(tokens)) {
             target.append(document.createTextNode(text.slice(cursor, match.index)));

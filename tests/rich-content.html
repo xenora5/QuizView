@@ -26,5 +26,7 @@ const coding = parser.parse('1. Read this\n```cpp\n  int x;\n\n  // A) literal o
 check(coding.length === 1 && coding[0].question.includes('  int x;\n\n  // A)'), 'Parser preserves fenced code and blank lines');
 const codeOption = parser.parse('1. Pick code\nA) ```cpp\n  return 1;\n```\nB) none\nAnswer: A');
 check(codeOption[0].options[0].text.includes('\n  return 1;\n```'), 'Fenced option survives parsing');
+QuizContent.render(fixture, 'Priced at $120 with price $P = 120(1 - 0.25)$ paid.');
+check(fixture.querySelectorAll('.katex').length === 1 && fixture.textContent.includes('$120'), 'Currency does not capture later math expression');
 document.getElementById('results').textContent += `${passed} passed, ${failed} failed`;
 </script></html>

@@ -449,18 +449,26 @@
         const pdf = await loadingTask.promise;
         const totalPages = pdf.numPages;
 
-        const pagesLines = [];
+        const pagesData = [];
 
         for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
             showLoading(true, `Extracting text from page ${pageNum} of ${totalPages}...`);
             const page = await pdf.getPage(pageNum);
             const viewport = page.getViewport({ scale: 1 });
-            const textContent = await page.getTextContent({ normalizeWhitespace: true });
-            const pageLines = reconstructPdfPageLines(textContent.items, viewport.width);
-            if (pageLines.length > 0) {
-                pagesLines.push(pageLines);
-            }
+            // Keep normalizeWhitespace: false so literal leading indentation spaces in PDFs are preserved
+            const textContent = await page.getTextContent({ normalizeWhitespace: false });
+            pagesData.push({
+                pageWidth: viewport.width,
+                tokens: extractPdfTokens(textContent.items)
+            });
         }
+
+        // Remove repeating running headers/footers at page top/bottom margins BEFORE 2-column splitting
+        stripRepeatingPageBands(pagesData);
+
+        const pagesLines = pagesData
+            .map(p => reconstructPdfPageLines(p.tokens, p.pageWidth))
+            .filter(lines => lines.length > 0);
 
         const cleanedPages = stripRepeatingHeadersFooters(pagesLines);
         const accumulatedText = cleanedPages.map(lines => lines.join('\n')).join('\n\n');
@@ -489,31 +497,102 @@
         startQuizWithQuestions(extractedQuestions, selectedModeOnUpload);
     }
 
-    /**
-     * Reconstructs reading-order text lines from PDF.js text items.
-     * Uses transitive Y clustering, gap-aware intra-word vs column spacing,
-     * and automatic 2-column detection.
-     */
-    function reconstructPdfPageLines(rawItems, pageWidth) {
+    function extractPdfTokens(rawItems) {
         if (!rawItems || rawItems.length === 0) return [];
-
         const tokens = [];
         for (let i = 0; i < rawItems.length; i++) {
             const item = rawItems[i];
-            if (!item || typeof item.str !== 'string') continue;
-            const text = item.str;
-            if (text.length === 0) continue;
+            if (!item || typeof item.str !== 'string' || item.str.length === 0) continue;
 
             const tr = item.transform || [10, 0, 0, 10, 0, 0];
             const fontSize = Math.max(6, Math.hypot(tr[0], tr[1]) || item.height || 10);
             const x = tr[4];
             const y = tr[5];
-            const width = (typeof item.width === 'number' && item.width >= 0) ? item.width : (text.length * fontSize * 0.5);
+            const width = (typeof item.width === 'number' && item.width >= 0) ? item.width : (item.str.length * fontSize * 0.5);
 
-            tokens.push({ str: text, x, y, width, fontSize });
+            tokens.push({ str: item.str, x, y, width, fontSize });
+        }
+        return tokens;
+    }
+
+    function groupTokensIntoRows(tokens) {
+        if (!tokens || tokens.length === 0) return [];
+        const sorted = tokens.slice().sort((a, b) => b.y - a.y || a.x - b.x);
+        const rows = [];
+
+        for (let i = 0; i < sorted.length; i++) {
+            const tok = sorted[i];
+            const tol = Math.max(3, tok.fontSize * 0.45);
+            const lastRow = rows[rows.length - 1];
+
+            if (lastRow && Math.abs(tok.y - lastRow.y) <= tol) {
+                lastRow.items.push(tok);
+                lastRow.y = (lastRow.y * (lastRow.items.length - 1) + tok.y) / lastRow.items.length;
+                lastRow.fontSize = Math.max(lastRow.fontSize, tok.fontSize);
+            } else {
+                rows.push({ y: tok.y, fontSize: tok.fontSize, items: [tok] });
+            }
         }
 
-        if (tokens.length === 0) return [];
+        rows.forEach(row => row.items.sort((a, b) => a.x - b.x));
+        return rows;
+    }
+
+    function stripRepeatingPageBands(pagesData) {
+        if (!pagesData || pagesData.length < 3) return;
+
+        const normalizeEdge = s => s.replace(/\b\d+\b/g, '#').trim();
+        const guardRegex = /^(?:Question\s+\d+\b|Q?\d+\s*[:.)]|[(\[]?[A-F][.)\]]\s|Ans\b|[{}();]+$)/i;
+        const topCounts = {};
+        const bottomCounts = {};
+
+        const pageEdges = pagesData.map(p => {
+            const rows = groupTokensIntoRows(p.tokens).filter(r => joinRowTokens(r.items).trim().length > 0);
+            if (rows.length < 3) return null;
+            const topRow = rows[0];
+            const bottomRow = rows[rows.length - 1];
+            const topText = joinRowTokens(topRow.items).trim();
+            const bottomText = joinRowTokens(bottomRow.items).trim();
+
+            const topKey = (topText.length <= 110 && !guardRegex.test(topText)) ? normalizeEdge(topText) : null;
+            const bottomKey = (bottomText.length <= 110 && !guardRegex.test(bottomText)) ? normalizeEdge(bottomText) : null;
+
+            if (topKey) topCounts[topKey] = (topCounts[topKey] || 0) + 1;
+            if (bottomKey) bottomCounts[bottomKey] = (bottomCounts[bottomKey] || 0) + 1;
+
+            return { topRow, bottomRow, topKey, bottomKey };
+        });
+
+        const threshold = 3;
+        const repeatedTop = new Set(Object.keys(topCounts).filter(k => topCounts[k] >= threshold));
+        const repeatedBottom = new Set(Object.keys(bottomCounts).filter(k => bottomCounts[k] >= threshold));
+
+        if (repeatedTop.size === 0 && repeatedBottom.size === 0) return;
+
+        pagesData.forEach((p, idx) => {
+            const info = pageEdges[idx];
+            if (!info) return;
+            const stripTop = info.topKey && repeatedTop.has(info.topKey);
+            const stripBottom = info.bottomKey && repeatedBottom.has(info.bottomKey);
+            if (!stripTop && !stripBottom) return;
+
+            const topTol = Math.max(4, info.topRow.fontSize * 0.6);
+            const botTol = Math.max(4, info.bottomRow.fontSize * 0.6);
+            p.tokens = p.tokens.filter(t => {
+                if (stripTop && Math.abs(t.y - info.topRow.y) <= topTol) return false;
+                if (stripBottom && Math.abs(t.y - info.bottomRow.y) <= botTol) return false;
+                return true;
+            });
+        });
+    }
+
+    /**
+     * Reconstructs reading-order text lines from PDF.js tokens.
+     * Uses transitive Y clustering, indentation recovery, gap-aware spacing,
+     * and automatic 2-column detection.
+     */
+    function reconstructPdfPageLines(tokens, pageWidth) {
+        if (!tokens || tokens.length === 0) return [];
 
         const splitX = detectTwoColumnSplit(tokens, pageWidth);
         if (splitX !== null) {
@@ -532,33 +611,37 @@
     function clusterTokensIntoLines(tokens) {
         if (!tokens || tokens.length === 0) return [];
 
-        // Stable top-to-bottom sort purely by Y first (transitive)
-        const sorted = tokens.slice().sort((a, b) => b.y - a.y || a.x - b.x);
-        const rows = [];
+        const rows = groupTokensIntoRows(tokens);
+        const nonEmptyRows = rows.filter(r => joinRowTokens(r.items).trim().length > 0);
+        if (nonEmptyRows.length === 0) return [];
 
-        for (let i = 0; i < sorted.length; i++) {
-            const tok = sorted[i];
-            const tol = Math.max(3, tok.fontSize * 0.45);
-            const lastRow = rows[rows.length - 1];
-
-            if (lastRow && Math.abs(tok.y - lastRow.y) <= tol) {
-                lastRow.items.push(tok);
-                lastRow.y = (lastRow.y * (lastRow.items.length - 1) + tok.y) / lastRow.items.length;
-                lastRow.fontSize = Math.max(lastRow.fontSize, tok.fontSize);
-            } else {
-                rows.push({ y: tok.y, fontSize: tok.fontSize, items: [tok] });
-            }
-        }
+        // Baseline left margin for relative X-offset indentation recovery (important for Python / nested code)
+        const leftCandidates = nonEmptyRows
+            .map(r => {
+                const firstNonSpace = r.items.find(it => it.str.trim().length > 0);
+                return firstNonSpace ? firstNonSpace.x : r.items[0].x;
+            })
+            .filter(x => Number.isFinite(x));
+        const baseX = leftCandidates.length > 0 ? Math.min(...leftCandidates) : 0;
 
         const lines = [];
-        for (let r = 0; r < rows.length; r++) {
-            const row = rows[r];
-            row.items.sort((a, b) => a.x - b.x);
-            const lineText = joinRowTokens(row.items).trimEnd();
+        for (let r = 0; r < nonEmptyRows.length; r++) {
+            const row = nonEmptyRows[r];
+            let lineText = joinRowTokens(row.items).trimEnd();
             if (!lineText.trim()) continue;
 
+            // Recover relative horizontal indentation when PDF encoded indents via X-coordinates
+            if (!/^\s/.test(lineText)) {
+                const dx = row.items[0].x - baseX;
+                if (dx > row.fontSize * 0.55) {
+                    const spaceW = Math.max(3.5, row.fontSize * 0.48);
+                    const indentSpaces = Math.min(28, Math.max(1, Math.round(dx / spaceW)));
+                    lineText = ' '.repeat(indentSpaces) + lineText;
+                }
+            }
+
             if (r > 0) {
-                const prevRow = rows[r - 1];
+                const prevRow = nonEmptyRows[r - 1];
                 const yGap = prevRow.y - row.y;
                 if (yGap > Math.max(row.fontSize, prevRow.fontSize) * 1.85) {
                     lines.push('');
@@ -572,29 +655,31 @@
 
     function joinRowTokens(items) {
         if (!items || items.length === 0) return '';
-        let out = items[0].str;
+        const normStr = s => s.replace(/[\u00A0\u2007\u202F]/g, ' ').replace(/\t/g, '    ');
+        let out = normStr(items[0].str);
         let prevEnd = items[0].x + items[0].width;
         let prevFs = items[0].fontSize;
 
         for (let i = 1; i < items.length; i++) {
             const curr = items[i];
+            const currStr = normStr(curr.str);
             const fs = Math.max(prevFs, curr.fontSize, 8);
             const gap = curr.x - prevEnd;
 
-            if (out.endsWith(' ') || curr.str.startsWith(' ')) {
+            if (out.endsWith(' ') || currStr.startsWith(' ')) {
                 if (gap > fs * 1.3 && !out.endsWith('   ')) {
-                    out += '  ' + curr.str;
+                    out += '  ' + currStr;
                 } else {
-                    out += curr.str;
+                    out += currStr;
                 }
             } else if (gap > fs * 1.25) {
                 // Wide horizontal gap (e.g. side-by-side options "A) Foo   B) Bar")
-                out += '   ' + curr.str;
+                out += '   ' + currStr;
             } else if (gap > fs * 0.14) {
-                out += ' ' + curr.str;
+                out += ' ' + currStr;
             } else {
                 // Same word/token split across PDF glyphs (e.g. "1" + ".", "A" + ")", "prin" + "tf")
-                out += curr.str;
+                out += currStr;
             }
 
             prevEnd = Math.max(prevEnd, curr.x + curr.width);
@@ -651,24 +736,24 @@
         const topCounts = {};
         const bottomCounts = {};
         const normalizeHeaderFooter = s => s.replace(/\b\d+\b/g, '#');
-        const contentGuardRegex = /^(?:Question\s+\d+\b|Q?\d+\s*[:.)]|[A-F][.)]\s|Ans)/i;
+        const contentGuardRegex = /^(?:Question\s+\d+\b|Q?\d+\s*[:.)]|[(\[]?[A-F][.)\]]\s|Ans\b|[{}();]+$)/i;
 
         pagesLines.forEach(lines => {
             const nonEmpty = lines.map(l => l.trim()).filter(Boolean);
             if (nonEmpty.length < 3) return;
             const first = nonEmpty[0];
             const last = nonEmpty[nonEmpty.length - 1];
-            if (first.length < 90 && !contentGuardRegex.test(first)) {
+            if (first.length < 110 && !contentGuardRegex.test(first)) {
                 const key = normalizeHeaderFooter(first);
                 topCounts[key] = (topCounts[key] || 0) + 1;
             }
-            if (last.length < 90 && !contentGuardRegex.test(last)) {
+            if (last.length < 110 && !contentGuardRegex.test(last)) {
                 const key = normalizeHeaderFooter(last);
                 bottomCounts[key] = (bottomCounts[key] || 0) + 1;
             }
         });
 
-        const threshold = Math.max(3, Math.ceil(totalPages * 0.5));
+        const threshold = Math.min(4, Math.max(3, Math.ceil(totalPages * 0.4)));
         const repeatedTop = new Set(Object.keys(topCounts).filter(k => topCounts[k] >= threshold));
         const repeatedBottom = new Set(Object.keys(bottomCounts).filter(k => bottomCounts[k] >= threshold));
 
@@ -918,12 +1003,16 @@
         }
 
         // Render question text & separate code segment if present
-        const { promptText, codeText, subPromptText } = analyzeQuestionContent(q);
+        const { promptText, codeText, codeLang, subPromptText } = analyzeQuestionContent(q);
 
         QuizContent.render(elements.questionText, `${q.number || qNum}. ${promptText}`);
 
         if (codeText && elements.questionCodeCard && elements.questionCodeContent) {
             elements.questionCodeCard.style.display = 'block';
+            const badgeLabel = elements.questionCodeCard.querySelector('.code-badge span');
+            if (badgeLabel) {
+                badgeLabel.textContent = codeLang ? `${codeLang.toUpperCase()} Snippet` : 'Code Snippet';
+            }
             elements.questionCodeContent.textContent = codeText;
             if (elements.copyCodeText) elements.copyCodeText.textContent = 'Copy';
         } else if (elements.questionCodeCard) {
@@ -1859,14 +1948,12 @@ ET`.replace(/^\((.*)\) Tj$/gm, (_, text) =>
     }
 
     function analyzeQuestionContent(q) {
-        const explicit = typeof QuizContent !== 'undefined' && QuizContent.isExplicit(q.question);
-        const analysis = explicit
-            ? { prompt: q.question, code: null, subPrompt: null }
-            : parser.extractQuestionAndCode(q.question);
-        const codeText = explicit ? null : ((analysis.code !== null && analysis.code !== undefined) ? analysis.code : (q.code || null));
-        const promptText = explicit ? q.question : ((codeText && analysis.prompt) ? analysis.prompt : (q.prompt || analysis.prompt || q.question));
-        const subPromptText = explicit ? null : ((analysis.subPrompt !== null && analysis.subPrompt !== undefined) ? analysis.subPrompt : (q.subPrompt || null));
-        return { promptText, codeText, subPromptText };
+        const analysis = parser.extractQuestionAndCode(q.question);
+        const codeText = (analysis.code !== null && analysis.code !== undefined) ? analysis.code : (q.code || null);
+        const codeLang = analysis.codeLang || q.codeLang || null;
+        const promptText = (codeText && analysis.prompt) ? analysis.prompt : (q.prompt || analysis.prompt || q.question);
+        const subPromptText = (analysis.subPrompt !== null && analysis.subPrompt !== undefined) ? analysis.subPrompt : (q.subPrompt || null);
+        return { promptText, codeText, codeLang, subPromptText };
     }
 
     function escapeHtml(str) {
